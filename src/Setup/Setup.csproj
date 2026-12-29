@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode><OutputType>WinExe</OutputType><AssemblyName>GameLock.Setup</AssemblyName><RootNamespace>GameLock.Setup</RootNamespace><UseWindowsForms>true</UseWindowsForms><RuntimeIdentifier>win-x64</RuntimeIdentifier><ApplicationManifest>app.manifest</ApplicationManifest></PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\Wizard\Wizard.csproj" /><PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" /></ItemGroup>
+</Project>

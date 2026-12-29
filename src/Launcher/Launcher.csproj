@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- .NET Framework, which every Windows 10 and 11 has, so this stays one tiny file with no console window. -->
+  <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net472</TargetFramework><ImplicitUsings>disable</ImplicitUsings><AssemblyName>Install</AssemblyName><AssemblyTitle>Game Lock</AssemblyTitle><RootNamespace>GameLock.Launcher</RootNamespace><UseWindowsForms>true</UseWindowsForms><ApplicationManifest>app.manifest</ApplicationManifest></PropertyGroup>
+</Project>

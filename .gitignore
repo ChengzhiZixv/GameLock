@@ -1,0 +1,6 @@
+bin/
+obj/
+dist/
+*.zip
+# Test evidence shows a real desktop. Keep it private.
+evidence/

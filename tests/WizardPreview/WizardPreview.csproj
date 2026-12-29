@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><StartupObject>P</StartupObject><OutputType>Exe</OutputType><AssemblyName>GameLock.WizardPreview</AssemblyName><UseWindowsForms>true</UseWindowsForms><ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode></PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\..\src\Wizard\Wizard.csproj" />
+    <Compile Include="..\..\src\App\*.cs" LinkBase="App" /></ItemGroup>
+</Project>

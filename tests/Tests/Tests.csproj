@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><AssemblyName>GameLock.Tests</AssemblyName><RootNamespace>GameLock.Tests</RootNamespace><IsPackable>false</IsPackable><NoWarn>$(NoWarn);xUnit1031;xUnit1051</NoWarn></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="..\..\src\Core\Core.csproj" />
+  </ItemGroup>
+  <Target Name="Dummy" AfterTargets="Build">
+    <Exec Command="&quot;$(windir)\Microsoft.NET\Framework64\v4.0.30319\csc.exe&quot; /nologo /target:winexe /out:&quot;$(MSBuildProjectDirectory)\$(OutDir)dummy.exe&quot; &quot;$(MSBuildProjectDirectory)\..\Dummy\Dummy.cs&quot;" />
+  </Target>
+</Project>
