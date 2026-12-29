@@ -6,6 +6,8 @@ A Windows program that helps you play fewer Steam games: outside the hours you c
 
 > **Before you install:** to uninstall, you answer 10 multiple-choice questions and then **wait 6 hours**. You can pause or withdraw during that time. Looser hours also take 6 hours.
 
+> **This is a personal learning project, not a commercial product.** It is provided as is, without any guarantee. Please decide for yourself whether to use it.
+
 ## What it does
 
 - **Your own hours:** each period has its days and times, add as many as you like; all other times are locked
