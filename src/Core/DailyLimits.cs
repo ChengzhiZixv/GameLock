@@ -2,14 +2,14 @@ namespace GameLock.Core;
 
 public enum LimitKind { Game, Program, Site, Folder }
 
-/// <summary>One game or program in a folder.</summary>
+/// <summary>One game, program or website in a folder.</summary>
 /// <param name="Title">Only for display.</param>
 public sealed record LimitItem(LimitKind Kind, string Target, string Product = "", string Title = "")
 {
     [System.Text.Json.Serialization.JsonIgnore] public string Key => $"{Kind}|{Target}|{Product}".ToLowerInvariant();
 }
 
-/// <summary>For one game, program or website, or for a folder of games and programs that share the time: so many minutes a day at any time, or only certain periods. It only takes time away: whatever is locked anyway stays locked.</summary>
+/// <summary>For one game, program or website, or for a folder of them that shares the time: so many minutes a day at any time, or only certain periods. It only takes time away: whatever is locked anyway stays locked.</summary>
 /// <param name="Target">Folder below steamapps\common, file name of the program, domain, or the name the user gave a folder.</param>
 /// <param name="Product">Product name, for programs only.</param>
 /// <param name="Minutes">Minutes a day. Not used when there are periods.</param>
@@ -18,8 +18,9 @@ public sealed record LimitItem(LimitKind Kind, string Target, string Product = "
 public sealed record DailyLimit(LimitKind Kind, string Target, string Product, int Minutes, List<Slot>? Slots = null, List<LimitItem>? Items = null)
 {
     public const int MostItems = 100;
-    /// <summary>The games and programs this counts.</summary>
-    [System.Text.Json.Serialization.JsonIgnore] public IEnumerable<LimitItem> Covers => Items ?? (Kind == LimitKind.Site ? [] : [new(Kind, Target, Product)]);
+    /// <summary>What this limits.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IEnumerable<LimitItem> Covers => Items ?? [new(Kind, Target, Product)];
+    [System.Text.Json.Serialization.JsonIgnore] public List<string> Domains => [.. Covers.Where(i => i.Kind == LimitKind.Site).Select(i => i.Target)];
     [System.Text.Json.Serialization.JsonIgnore] public Hours? Hours => Slots is null ? null : new(DateTime.MinValue, Slots);
     /// <summary>Whether this allows nothing that <paramref name="o"/> does not. Minutes and periods cannot be compared, so a change between them counts as looser. Taking something out of a folder is looser too.</summary>
     public bool Within(DailyLimit o) => (o.Items ?? []).All(i => Items?.Any(x => x.Key == i.Key) == true) && (Slots is null ? o.Slots is null && Minutes <= o.Minutes : o.Slots is not null && Loosening.Within(Hours!, o.Hours!));
@@ -35,14 +36,15 @@ public sealed record PendingLimit(string Key, int Minutes, DateTime DueUtc, List
 }
 public sealed record DailyUsage(DateTime? Day, Dictionary<string, double> Seconds);
 /// <param name="Running">In use right now.</param>
+/// <param name="SitesOpen">The user started the time of its websites.</param>
 /// <param name="LeftSeconds">Until the day's time or the present period ends. 0: may not be used now.</param>
-public sealed record LimitView(DailyLimit Limit, int UsedSeconds, bool Running, int LeftSeconds, PendingLimit? New = null, DateTime? NewLocal = null);
+public sealed record LimitView(DailyLimit Limit, int UsedSeconds, bool Running, int LeftSeconds, PendingLimit? New = null, DateTime? NewLocal = null, bool SitesOpen = false);
 
 public enum LimitResult { Applied, Waiting, Unchanged, Unknown, Invalid, TooMany, NoTrustedTime }
 
 /// <summary>
 /// Counts how long limited games and programs run and closes them once the day's time is used. The service cannot see what a browser shows,
-/// so a limited website stays blocked until the user starts its time, which then runs down until stopped.
+/// so a limited website stays blocked until the user starts its time, which then runs down until stopped. In a folder that is the time everything in it shares.
 /// </summary>
 public sealed class DailyLimits(
     IStateStore store, ITrustedClock clock, ITimeZoneSource zones, IMonotonicClock mono, IProcessSystem processes,
@@ -72,7 +74,7 @@ public sealed class DailyLimits(
     bool Shut(DailyLimit l) => l.Slots is null ? !_open.Contains(l.Key) : Blocked(l);
 
     /// <summary>Limited websites that must be blocked at this moment.</summary>
-    public List<string> ClosedSites { get { lock (_gate) return [.. store.Limits.Where(l => l.Kind == LimitKind.Site && Shut(l)).Select(l => l.Target)]; } }
+    public List<string> ClosedSites { get { lock (_gate) return [.. store.Limits.Where(Shut).SelectMany(l => l.Domains).Distinct()]; } }
 
     public List<LimitView> Views()
     {
@@ -82,7 +84,7 @@ public sealed class DailyLimits(
             return [.. store.Limits.Select(l =>
             {
                 var p = waiting.FirstOrDefault(p => p.Key == l.Key);
-                return new LimitView(l, (int)Used(l.Key), _running.Contains(l.Key) || _open.Contains(l.Key), Left(l), p, p is null ? null : Schedule.ToLocal(p.DueUtc, zone));
+                return new LimitView(l, (int)Used(l.Key), _running.Contains(l.Key) || _open.Contains(l.Key), Left(l), p, p is null ? null : Schedule.ToLocal(p.DueUtc, zone), _open.Contains(l.Key));
             })];
         }
     }
@@ -101,7 +103,7 @@ public sealed class DailyLimits(
             if (limits.Count == 0) { _running = []; _seen = []; return; }
             NewDay();
             // Periods of websites begin and end by themselves.
-            var shut = string.Join(' ', limits.Values.Where(x => x.Kind == LimitKind.Site && x.Slots is not null && Shut(x)).Select(x => x.Target));
+            var shut = string.Join(' ', limits.Values.Where(x => x.Slots is not null && Shut(x)).SelectMany(x => x.Domains));
             if (shut != _shut) { _shut = shut; sitesChanged(); }
 
             var active = _open.Where(limits.ContainsKey).ToHashSet(); var running = new HashSet<string>();
@@ -132,7 +134,7 @@ public sealed class DailyLimits(
     List<(int Pid, string Path, List<string> Keys)> Processes(Dictionary<string, DailyLimit> limits)
     {
         var next = new Dictionary<int, (string Path, List<string> Keys)>(); var found = new List<(int, string, List<string>)>();
-        if (limits.Values.All(l => l.Kind == LimitKind.Site)) return found;
+        if (limits.Values.All(l => l.Covers.All(i => i.Kind == LimitKind.Site))) return found;
         foreach (var pid in processes.ListPids())
         {
             if (pid == Environment.ProcessId || processes.PathOf(pid) is not { } path) continue;
@@ -206,7 +208,7 @@ public sealed class DailyLimits(
         var all = store.Limits.ToList(); int at = all.FindIndex(l => l.Key == key);
         if (at >= 0) all.RemoveAt(at);
         if (limit is not null) all.Insert(at >= 0 ? at : all.Count, limit);
-        if (limit?.Slots is not null || limit is null) _open.Remove(key);
+        if (limit is not { Slots: null, Domains.Count: > 0 }) _open.Remove(key);
         store.SaveLimits(all); _seen = [];
         sitesChanged();
     }
@@ -225,8 +227,8 @@ public sealed class DailyLimits(
     {
         lock (_gate)
         {
-            if (store.Limits.FirstOrDefault(l => l.Key == key && l.Kind == LimitKind.Site) is not { } l) return "找不到这个限时";
-            if (store.BlockedSites.Any(b => l.Target == b || l.Target.EndsWith("." + b, StringComparison.Ordinal))) return "这个网站已经全天封掉了";
+            if (store.Limits.FirstOrDefault(l => l.Key == key && l.Domains.Count > 0) is not { } l) return "找不到这个限时";
+            if (l.Domains.All(d => store.BlockedSites.Any(b => d == b || d.EndsWith("." + b, StringComparison.Ordinal)))) return "这个网站已经全天封掉了";
             if (l.Slots is not null) return "这个网站到了时段会自己打开";
             NewDay();
             if (Blocked(l)) return "今天的时长已经用完，明天恢复";

@@ -168,7 +168,8 @@ public sealed class SiteInput : TableLayoutPanel
         Box.TextChanged += (_, _) => Tell(); Whole.CheckedChanged += (_, _) => Tell(); Tell();
     }
 
-    string[] Typed => Box.Text.Split([' ', ',', ';', '，', '；', '、', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+    public static string[] Split(string text) => text.Split([' ', ',', ';', '，', '；', '、', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+    string[] Typed => Split(Box.Text);
     /// <summary>The first entry that is no address, or null.</summary>
     public string? Wrong => Typed.FirstOrDefault(t => GameLock.Core.Sites.Normalize(t) is null);
     IEnumerable<string> Plain => Typed.Select(GameLock.Core.Sites.Normalize).OfType<string>().Distinct();

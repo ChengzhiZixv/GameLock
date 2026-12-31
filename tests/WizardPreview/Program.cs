@@ -77,7 +77,7 @@ static class P
                 m.GetType().GetMethod("Render", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(m, [new Status(false, true, t, t, "", t.AddHours(3), t.AddHours(3), false, false, 0, [], [], ["qidian.com"], rules, [], GraceLeft: 3)]);
                 All<NavItem>(m).ElementAt(3).Checked = true; Shot(m, N("8g")); Check(m, "no limits"); m.Size = m.MinimumSize; Check(m, "smallest window"); All<NavItem>(m).ElementAt(3).Checked = true; Shot(m, N("8h")); m.ClientSize = new(880, 640);
                 List<LimitItem> apps = [.. games.Select(g => new LimitItem(LimitKind.Game, g.Folder, "", g.Name)), .. InstalledPrograms.Find()]; Console.WriteLine($"programs found {apps.Count}");
-                LimitView folder = new(new(LimitKind.Folder, "Games", "", 60, null, [.. apps.Take(3)]), 1200, true, 2400);
+                LimitView folder = new(new(LimitKind.Folder, "Games", "", 60, null, [new(LimitKind.Site, "bilibili.com", "", "bilibili.com"), .. apps.Take(3)]), 1200, true, 2400);
                 limits.Insert(0, folder with { New = new("", 90, t, null, [.. apps.Take(2)]), NewLocal = DateTime.Now.AddHours(5) });
                 m.GetType().GetMethod("Render", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(m, [new Status(false, true, t, t, "", t.AddHours(3), t.AddHours(3), false, false, 0, [], [], ["qidian.com"], rules, [], GraceLeft: 3, Limits: limits)]); Shot(m, N("8i")); Check(m, "folder");
                 foreach (var (d, n) in new[] { (new FolderDialog(apps), "9e"), (new FolderDialog(apps, folder), "9f"), (new FolderDialog(apps, folder with { Limit = folder.Limit with { Minutes = 0, Slots = rules.Hours.Slots } }), "9g") }) using (d) During(d, () => Shot(d, N(n)));

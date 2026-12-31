@@ -125,7 +125,7 @@ sealed class MainForm : Form
         var scroll = new Panel { AutoScroll = true }; scroll.Controls.Add(_daily); var daily = new RoundBox(scroll); // scrolls only when there are many
         return Filled(daily, box, new Label { Text = T("再封一个网站"), AutoSize = true, Margin = new(0, 4, 0, 0) }, _site,
             Ends(T("不是 Steam 的游戏，也可以选它的程序一起锁"), Button(T("选择程序"), AddMark)),
-            Ends(T("限时：只限一个，或把几个放进夹子，合计时间"), Button("+  " + T("限一个"), () => EditLimit(null)), Button("+  " + T("新建夹子"), () => EditFolder(null))), daily);
+            Ends(T("限时：只限一个，或把软件和网站放进夹子，合计时间"), Button("+  " + T("限一个"), () => EditLimit(null)), Button("+  " + T("新建夹子"), () => EditFolder(null))), daily);
     }
 
     /// <summary>Words on the left, buttons on the right.</summary>
@@ -140,7 +140,7 @@ sealed class MainForm : Form
     void ShowDaily(IReadOnlyList<LimitView> all)
     {
         // Rows are made anew only when the list changes; the minutes are updated in place.
-        var key = string.Join('\n', all.Select(v => v.Limit.Key + (v.Limit.Slots is null) + v.Limit.Items?.Count));
+        var key = string.Join('\n', all.Select(v => v.Limit.Key + (v.Limit.Slots is null) + v.Limit.Items?.Count + (v.Limit.Domains.Count > 0)));
         if (key != _dailyListed)
         {
             _dailyListed = key; _dailyRows.Clear(); _daily.SuspendLayout();
@@ -153,7 +153,7 @@ sealed class MainForm : Form
                 RoundButton Small(string text, Func<Task> click) { var b = Button(text, click); b.Small = true; b.Margin = new(6, 1, 0, 1); return b; }
                 var used = new Label { AutoSize = true, ForeColor = Look.Muted, MaximumSize = new(LogicalToDeviceUnits(270), 0), Anchor = AnchorStyles.Right, TextAlign = ContentAlignment.MiddleRight, Margin = new(6, 5, 6, 5) };
                 var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new(0), Anchor = AnchorStyles.Right };
-                var flip = all[i].Limit is { Kind: LimitKind.Site, Slots: null } ? Small(T("开始用"), () => Flip(id)) : null;
+                var flip = all[i].Limit is { Slots: null, Domains.Count: > 0 } ? Small(T("开始用"), () => Flip(id)) : null;
                 if (flip is not null) buttons.Controls.Add(flip);
                 buttons.Controls.Add(Small(T("修改"), () => folder ? EditFolder(id) : EditLimit(id)));
                 _daily.Controls.Add(new Label { Text = all[i].Limit is { Items: { } items } f ? T("{0}（{1} 个）", f.Name, items.Count) : all[i].Limit.Name, AutoSize = false, AutoEllipsis = true, Height = 24, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = new(6, 4, 0, 4) }, 0, i);
@@ -166,9 +166,9 @@ sealed class MainForm : Form
             var (used, flip) = _dailyRows[v.Limit.Key];
             var text = v.Limit.Hours is { } h ? (v.LeftSeconds == 0 ? T("现在不能用") : T("现在能用")) + "\n" + h.Describe() : v.LeftSeconds == 0 ? T("今天的 {0} 分钟用完了", v.Limit.Minutes) : T("今天用了 {0} / {1} 分钟", v.UsedSeconds / 60, v.Limit.Minutes);
             if (v.New is { } n) text += "\n" + (n.Removes ? T("{0} 起不限时", Short(v.NewLocal)) : T("{0} 起：{1}", Short(v.NewLocal), LimitDialog.Words(n.Minutes, n.Slots)));
-            if (v.New?.Items is { } later && v.Limit.Items is { } present && later.Count != present.Count) text += T("，{0} 个软件", later.Count);
+            if (v.New?.Items is { } later && v.Limit.Items is { } present && later.Count != present.Count) text += T("，里面 {0} 个", later.Count);
             used.Text = text; used.ForeColor = v.LeftSeconds == 0 ? Look.Red : v.Running || v.Limit.Slots is not null ? Look.Green : Look.Muted;
-            if (flip is not null) { flip.Text = v.Running ? T("停") : T("开始用"); }
+            if (flip is not null) { flip.Text = v.SitesOpen ? T("停") : T("开始用"); }
         }
     }
     static string Short(DateTime? t) => t is { } x ? x.ToString("MM-dd HH:mm") : "";
@@ -176,7 +176,7 @@ sealed class MainForm : Form
     /// <summary>Starts or stops the time of a limited website.</summary>
     async Task Flip(string key)
     {
-        bool on = _last?.Limits?.FirstOrDefault(v => v.Limit.Key == key)?.Running == true;
+        bool on = _last?.Limits?.FirstOrDefault(v => v.Limit.Key == key)?.SitesOpen == true;
         await Send(new(on ? "closeSite" : "openSite", Key: key), quiet: on);
     }
 

@@ -130,7 +130,7 @@ public sealed class RequestHandler(
             {
                 f = f.Trim();
                 if (f.Length is 0 or > 40 || f.Any(char.IsControl)) return new(false, "请给夹子起个名字，最多 40 个字");
-                if (r.Items is null) return new(false, "请至少选一个软件");
+                if (r.Items is null) return new(false, "请至少选一个软件或网站");
                 wanted = new(LimitKind.Folder, f, "", r.Minutes, r.Slots, r.Items);
                 if (store.Limits.Any(l => l.Key == wanted.Key)) return new(false, "已经有同名的夹子了");
             }
@@ -167,12 +167,18 @@ public sealed class RequestHandler(
     /// <returns>Null when a folder may hold these. Programs are judged again by their real path when they run.</returns>
     Reply? WrongItems(List<LimitItem> items)
     {
-        if (items.Count == 0) return new(false, "请至少选一个软件");
-        if (items.Count > DailyLimit.MostItems) return new(false, "一个夹子最多放 {0} 个软件", Args: [DailyLimit.MostItems.ToString()]);
+        if (items.Count == 0) return new(false, "请至少选一个软件或网站");
+        if (items.Count > DailyLimit.MostItems) return new(false, "一个夹子最多放 {0} 个软件和网站", Args: [DailyLimit.MostItems.ToString()]);
         foreach (var i in items)
         {
             if (i is null || !IsFolderName(i.Target) || i.Product is null or { Length: > 300 } || i.Title is null or { Length: > 200 }) return new(false, "请求无效");
             if (i.Kind == LimitKind.Game) continue;
+            if (i.Kind == LimitKind.Site)
+            {
+                if (i.Product != "" || Sites.Normalize(i.Target) != i.Target) return new(false, "请输入正确的网址，例如 example.com");
+                if (Sites.IsNeeded(i.Target)) return new(false, "这个网站不能封：对时或 Claude 要用到它");
+                continue;
+            }
             if (i.Kind != LimitKind.Program || !i.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return new(false, "请求无效");
             if (Protected.Is(i.Target, new(i.Product, "", ""), windowsDir, installDir)) return new(false, "{0} 受保护，不能限制", Args: [i.Title is { Length: > 0 } t ? t : i.Target]);
         }

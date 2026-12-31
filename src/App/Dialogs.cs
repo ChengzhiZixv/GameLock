@@ -97,7 +97,8 @@ sealed class LimitTime
 /// <summary>A folder: a name, the games and programs in it, and the time they share.</summary>
 sealed class FolderDialog : SmallDialog
 {
-    readonly TextBox _name = new() { Width = 300, MaxLength = 40, Margin = new(0) }, _find = new() { Width = 220, PlaceholderText = T("搜索"), Margin = new(0) };
+    readonly TextBox _name = new() { Width = 300, MaxLength = 40, Margin = new(0) }, _find = new() { Width = 220, PlaceholderText = T("搜索"), Margin = new(0) }, _site = new() { Width = 340, PlaceholderText = T("粘贴网址"), Margin = new(0, 5, 0, 0) };
+    readonly Label _siteNote = new() { AutoSize = true, MaximumSize = new(550, 0), ForeColor = Look.Muted, Margin = new(0, 0, 0, 6), Text = T("里面的网站平时封着，在主窗口点“开始用”才打开并计时。") };
     readonly CheckedListBox _list = new() { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle };
     readonly Label _count = new() { AutoSize = true, ForeColor = Look.Muted, Margin = new(12, 6, 0, 0) };
     readonly List<LimitItem> _all; readonly HashSet<string> _in; readonly LimitTime _time; readonly LimitView? _now;
@@ -108,7 +109,7 @@ sealed class FolderDialog : SmallDialog
 
     sealed record Row(LimitItem Item) { public override string ToString() => Item.Title is { Length: > 0 } t ? t : Item.Product is { Length: > 0 } p ? p : Item.Target; }
 
-    public FolderDialog(IReadOnlyList<LimitItem> found, LimitView? now = null) : base(now is null ? T("新建夹子") : T("修改夹子"), 600, 620)
+    public FolderDialog(IReadOnlyList<LimitItem> found, LimitView? now = null) : base(now is null ? T("新建夹子") : T("修改夹子"), 630, 640)
     {
         _now = now; var had = now?.Limit.Items ?? []; _in = [.. had.Select(i => i.Key)];
         _all = [.. had.Concat(found).DistinctBy(i => i.Key)]; _time = new(now?.Limit);
@@ -118,23 +119,37 @@ sealed class FolderDialog : SmallDialog
         if (now is null) top.Controls.Add(Line(Word(T("夹子名字")), _name)); else top.Controls.Add(new Label { Text = now.Limit.Name, AutoSize = true, Font = Look.Text(12, true), Margin = new(0, 0, 0, 8) });
         var other = new RoundButton { Text = T("其他程序…"), Small = true, Margin = new(8, 0, 0, 0) }; other.Click += (_, _) => Pick();
         top.Controls.Add(Line(_find, other, _count));
+        var add = new RoundButton { Text = T("加网站"), Small = true, Margin = new(8, 0, 0, 0) }; add.Click += (_, _) => AddSites(); top.Controls.Add(Line(_site, add));
+        // Enter in the address box adds the website instead of closing the window.
+        _site.Enter += (_, _) => AcceptButton = add; _site.Leave += (_, _) => AcceptButton = Ok;
         var time = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new(0, 8, 0, 0) };
-        time.Controls.Add(Word(T("里面的软件加起来：")));
-        time.Controls.AddRange(_time.Rows);
+        time.Controls.Add(Word(T("里面的东西加起来：")));
+        time.Controls.AddRange(_time.Rows); time.Controls.Add(_siteNote);
         if (now is not null)
         {
-            time.Controls.Add(new Label { Text = T("放进软件、改得更严立即生效；拿出软件、放宽或不再限时要等 6 小时。"), AutoSize = true, MaximumSize = new(550, 0), ForeColor = Look.Muted, Margin = new(0, 0, 0, 8) });
+            time.Controls.Add(new Label { Text = T("放进东西、改得更严立即生效；拿出东西、放宽或不再限时要等 6 小时。"), AutoSize = true, MaximumSize = new(550, 0), ForeColor = Look.Muted, Margin = new(0, 0, 0, 8) });
             var free = new RoundButton { Text = T("不再限时") }; free.Click += (_, _) => { Subject = now.Limit.Name; Result = new("setLimit", Key: now.Limit.Key); DialogResult = DialogResult.OK; }; Bar.Controls.Add(free);
         }
         var hours = new Panel { Dock = DockStyle.Bottom, Height = 160 }; hours.Controls.Add(_time.Editor);
-        _time.Changed += () => hours.Visible = _time.Slots is not null; hours.Visible = _time.Slots is not null;
+        _time.Changed += () => { hours.Visible = _time.Slots is not null; Count(); }; hours.Visible = _time.Slots is not null;
         Body.Controls.Add(_list); Body.Controls.Add(top); Body.Controls.Add(time); Body.Controls.Add(hours);
         _find.TextChanged += (_, _) => Fill();
         _list.ItemCheck += (_, e) => { if (_filling) return; var k = ((Row)_list.Items[e.Index]).Item.Key; if (e.NewValue == CheckState.Checked) _in.Add(k); else _in.Remove(k); Count(); };
         Fill(); Count(); Ok.DialogResult = DialogResult.None; Ok.Click += (_, _) => Accept();
     }
 
-    void Count() => _count.Text = T("已选 {0} 个", _in.Count);
+    void Count() { _count.Text = T("已选 {0} 个", _in.Count); _siteNote.Visible = _time.Slots is null && _all.Any(i => i.Kind == LimitKind.Site && _in.Contains(i.Key)); }
+
+    /// <returns>False when something typed is no address.</returns>
+    bool AddSites()
+    {
+        var typed = SiteInput.Split(_site.Text); var sites = typed.Select(Sites.Normalize).OfType<string>().Select(Sites.Whole).Distinct().ToList();
+        if (typed.Any(t => Sites.Normalize(t) is null)) { MessageBox.Show(this, T("网址不正确，请输入类似 example.com 的网址。"), "Game Lock"); return false; }
+        foreach (var item in sites.Select(d => new LimitItem(LimitKind.Site, d, "", d))) { if (_all.All(a => a.Key != item.Key)) _all.Insert(0, item); _in.Add(item.Key); }
+        if (sites.Count > 0) { _site.Text = _find.Text = ""; Fill(); Count(); }
+        return true;
+    }
+
     void Fill()
     {
         _filling = true; _list.BeginUpdate(); _list.Items.Clear();
@@ -153,9 +168,10 @@ sealed class FolderDialog : SmallDialog
 
     void Accept()
     {
+        if (!AddSites()) return; // an address typed but not added yet
         var chosen = _all.Where(i => _in.Contains(i.Key)).ToList();
         if (_now is null && _name.Text.Trim() == "") { MessageBox.Show(this, T("请给夹子起个名字，最多 40 个字"), "Game Lock"); _name.Focus(); return; }
-        if (chosen.Count == 0) { MessageBox.Show(this, T("请至少选一个软件"), "Game Lock"); return; }
+        if (chosen.Count == 0) { MessageBox.Show(this, T("请至少选一个软件或网站"), "Game Lock"); return; }
         if (!_time.Fine(this)) return;
         Subject = _now?.Limit.Name ?? _name.Text.Trim();
         Result = _now is null ? new("setLimit", Folder: Subject, Minutes: _time.Minutes, Slots: _time.Slots, Items: chosen) : new("setLimit", Key: _now.Limit.Key, Minutes: _time.Minutes, Slots: _time.Slots, Items: chosen);

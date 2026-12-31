@@ -17,7 +17,7 @@ A Windows program that helps you play fewer Steam games: outside the hours you c
 - **No new Steam games** (optional)
 - **Websites blocked all day** (optional, just paste the link; works best in Chrome and Edge)
 - **Single limits:** for one game, program or website, choose either minutes a day at any time, or set hours only. A limit only makes things stricter: locked hours stay locked
-- **Folders:** it lists the games and programs on your computer; tick some and they share one limit, for example 1 hour a day for all games together
+- **Folders:** it lists the games and programs on your computer; tick some, add websites if you like, and they share one limit, for example 1 hour a day for all games together
 - **Changing the computer's clock does not help;** without network time everything stays locked
 - **Chinese and English interface**
 
@@ -39,15 +39,15 @@ The program has no code-signing certificate, so Windows or security software may
 | What | When it takes effect |
 |---|---|
 | Stricter hours, a lock, another program or website | at once |
-| A single limit or folder, more programs in a folder, or a stricter limit | at once |
+| A single limit or folder, more in a folder, or a stricter limit | at once |
 | Looser hours | after 6 hours; can be withdrawn |
-| A looser limit, the other kind, none, or fewer programs in a folder | after 6 hours; enter the present setting again to withdraw |
+| A looser limit, the other kind, none, or less in a folder | after 6 hours; enter the present setting again to withdraw |
 | Exception today | at once, 3 days a month; not through a lock you added |
 | Uninstall | 6 hours after the questions and the [code](docs/动态密码.md) (page in Chinese) |
 
 Locks you added, blocked websites, the always-allowed list and the download ban cannot be loosened one by one; you would have to uninstall. Locks you added and websites blocked after installation come back if you reinstall.
 
-**How minutes count:** games and programs count while they are open, even in the background. Several programs of one folder open at once count once. A program can have its own limit and be in a folder; whichever runs out first closes it. Websites cannot go into folders. The program cannot see how long you use a website, so a limited one stays blocked until you press Start, and is blocked again when you press Stop or the time runs out. A website with set hours opens and closes by itself. Pages already open are stopped only when refreshed.
+**How minutes count:** games and programs count while they are open, even in the background. Several programs of one folder open at once count once. A program can have its own limit and be in a folder; whichever runs out first closes it. Websites in a folder also open only when you press Start, and share its time. The program cannot see how long you use a website, so a limited one stays blocked until you press Start, and is blocked again when you press Stop or the time runs out. A website with set hours opens and closes by itself. Pages already open are stopped only when refreshed.
 
 If a fault stops you from using your computer, start Windows in Safe Mode. Game Lock does not run there.
 

@@ -24,7 +24,7 @@
 - Asked for by the user for single games, programs and websites that are needed every day but easy to overuse. Set one at a time in a box of its own; games get no limit by default.
 - Folders, asked for by the user: programs are found from the Start menu and the Steam library, the user sorts them into folders, and each folder has one shared limit. A fixed "all games" limit was dropped in favour of this.
 - Several programs of one folder running at once count once. A program may be in several folders and have its own limit; the strictest wins. Putting programs in is stricter and counts at once; taking them out waits 6 hours.
-- No websites in folders: their time has to be started by hand, which does not fit a shared limit. Store apps are not found, because their shortcuts are not files.
+- Websites can go into folders too, asked for by the user. Their time is started by hand for the whole folder and counts once together with its programs. A running game does not open them. A website with its own limit as well needs both started. Store apps are not found, because their shortcuts are not files.
 - Two kinds, one per item: minutes a day at any time, or periods of its own. "At any time" means within what is open anyway.
 - Minutes and periods cannot be compared, so changing from one to the other waits 6 hours. Without trusted time an item with periods is closed.
 - A limit only takes time away. It never opens anything the hours, a lock or an all-day block keeps closed, and an exception day does not lift it.

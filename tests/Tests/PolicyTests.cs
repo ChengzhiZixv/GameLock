@@ -173,12 +173,29 @@ public class EngineTests : IDisposable
         Send(new { op = "setLimit", key }); Assert.True(Limit().New!.Removes); Assert.Single(Now.Limits!); _clock.UtcNow = t.AddHours(12); _limits.Tick(); Assert.Empty(Now.Limits!);
     }
 
+    [Fact] public void Websites_in_a_folder_share_its_time_and_open_only_when_started()
+    {
+        object Web(string d) => new { kind = 2, target = d, product = "", title = d }; int[] all = [0, 1, 2, 3, 4, 5, 6];
+        Assert.True(Send(new { op = "setLimit", folder = "A", minutes = 10, items = new[] { VrItem, Web("example.com"), Web("example.org") } }).Ok); var key = Limit().Limit.Key; string[] both = ["example.com", "example.org"]; Assert.Equal(both, _limits.ClosedSites);
+        _procs.Running[1] = Vr; Run(3); Assert.Equal(both, _limits.ClosedSites); Assert.False(Limit().SitesOpen); Assert.True(Limit().Running); // a game does not open the websites
+        Assert.True(Send(new { op = "openSite", key }).Ok); Assert.Empty(_limits.ClosedSites); Run(2); Assert.InRange(Limit().UsedSeconds, 295, 302); // both at once count once
+        _procs.Running.Remove(1); Run(2); Assert.InRange(Limit().UsedSeconds, 415, 423); Send(new { op = "closeSite", key }); Assert.Equal(both, _limits.ClosedSites); Run(5); Assert.InRange(Limit().UsedSeconds, 415, 423);
+        Send(new { op = "openSite", key }); _procs.Running[2] = Vr; int told = _siteChanges; Run(3.2); Assert.Equal([Vr], _procs.Killed); Assert.Equal(both, _limits.ClosedSites); Assert.True(_siteChanges > told); Assert.False(Send(new { op = "openSite", key }).Ok);
+        // Its own limit still counts: the website opens only when both are started.
+        _clock.UtcNow = Z.Utc("2027-03-02 12:00", Z.La); Send(new { op = "setLimit", site = "example.com", minutes = 5 }); Send(new { op = "openSite", key }); Assert.Equal(["example.com"], _limits.ClosedSites); Send(new { op = "openSite", key = Limit(1).Limit.Key }); Assert.Empty(_limits.ClosedSites); Run(5.2); Assert.Equal(["example.com"], _limits.ClosedSites);
+        // Set hours open and close by themselves; a folder without websites has nothing to start.
+        Send(new { op = "setLimit", folder = "B", items = new[] { Web("example.net") }, slots = new[] { Slot(all, 13, 14) } }); _limits.Tick(); Assert.Contains("example.net", _limits.ClosedSites); _clock.UtcNow = Z.Utc("2027-03-02 13:00", Z.La); told = _siteChanges; _limits.Tick(); Assert.DoesNotContain("example.net", _limits.ClosedSites); Assert.True(_siteChanges > told);
+        Send(new { op = "setLimit", folder = "C", minutes = 5, items = new[] { GItem } }); Assert.False(Send(new { op = "openSite", key = Limit(3).Limit.Key }).Ok);
+        // Taking a website out waits, and until then it stays limited.
+        Send(new { op = "closeSite", key }); Send(new { op = "setLimit", key, minutes = 10, items = new[] { VrItem, Web("example.com") } }); Assert.Contains("example.org", _limits.ClosedSites); _clock.UtcNow = _clock.UtcNow!.Value.AddHours(6); _limits.Tick(); Assert.DoesNotContain("example.org", _limits.ClosedSites);
+    }
+
     [Fact] public void Bad_folders_are_refused()
     {
         object Of(string target, int kind = 1, string product = "P") => new { kind, target, product, title = "" };
         object[] bad = [new { op = "setLimit", folder = "A", minutes = 5 }, new { op = "setLimit", folder = "A", minutes = 5, items = Array.Empty<object>() }, new { op = "setLimit", folder = " ", minutes = 5, items = new[] { VrItem } }, new { op = "setLimit", folder = new string('x', 41), minutes = 5, items = new[] { VrItem } },
             new { op = "setLimit", folder = "A", items = new[] { VrItem } }, new { op = "setLimit", folder = "A", minutes = 5, items = new object?[] { null } }, new { op = "setLimit", folder = "A", minutes = 5, items = Enumerable.Range(0, 101).Select(i => Of(i + ".exe")).ToArray() },
-            .. new[] { Of("chrome.exe"), Of("x.exe", 1, "Windows Terminal"), Of("gamelock.exe"), Of(@"a\b.exe"), Of("x.txt"), Of("example.com", 2), Of("A", 3), Of("..", 0), Of("x.exe", 1, null!) }.Select(i => (object)new { op = "setLimit", folder = "A", minutes = 5, items = new[] { VrItem, i } })];
+            .. new[] { Of("chrome.exe"), Of("x.exe", 1, "Windows Terminal"), Of("gamelock.exe"), Of(@"a\b.exe"), Of("x.txt"), Of("www.microsoft.com", 2, ""), Of("https://example.com/a", 2, ""), Of("example.com", 2), Of("x", 2, ""), Of("A", 3), Of("..", 0), Of("x.exe", 1, null!) }.Select(i => (object)new { op = "setLimit", folder = "A", minutes = 5, items = new[] { VrItem, i } })];
         foreach (var b in bad) Assert.False(Send(b).Ok, b.ToString()); Assert.Empty(Now.Limits!);
         Assert.True(Send(new { op = "setLimit", folder = "A", minutes = 5, items = new[] { VrItem } }).Ok); Assert.False(Send(new { op = "setLimit", folder = "a", minutes = 50, items = new[] { GItem } }).Ok); Assert.Equal(5, Assert.Single(Now.Limits!).Limit.Minutes);
         Send(new { op = "setLimit", game = "G", minutes = 5 }); Assert.False(Send(new { op = "setLimit", key = Limit(1).Limit.Key, minutes = 5, items = new[] { VrItem } }).Ok);
