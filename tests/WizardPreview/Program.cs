@@ -24,6 +24,7 @@ static class P
                 if (rows[i].Bottom > table.ClientSize.Height) wrong.Add($"page {page}: {rows[i].GetType().Name} is cut off");
                 if (i > 0 && rows[i].Top < rows[i - 1].Bottom) wrong.Add($"page {page}: {rows[i].GetType().Name} overlaps");
             }
+            if (page == 3 && Get<TableLayoutPanel>(m, "_daily") is { Parent: Panel box } list && (list.Height > box.ClientSize.Height != box.VerticalScroll.Visible || list.Right > box.ClientSize.Width)) wrong.Add("page 3: limits cut off");
             if (page == 2 && Get<Panel>(m, "_slotPlace").Height < 200) wrong.Add("page 2: no room for the hours");
         }
         Console.WriteLine($"layout OK {state}: {wrong.Count == 0} {string.Join("; ", wrong)}");
@@ -64,7 +65,7 @@ static class P
             During(m, () =>
             {
                 Get<System.Windows.Forms.Timer>(m, "_timer").Stop(); var t = DateTime.UtcNow; for (var end = DateTime.UtcNow.AddSeconds(3); DateTime.UtcNow < end; Thread.Sleep(50)) Application.DoEvents(); // let the failed connection finish
-                List<LimitView> limits = [new(new(LimitKind.Game, "VRChat", "", 90), 47 * 60, true), new(new(LimitKind.Site, "bilibili.com", "", 30), 12 * 60, false, 60, DateTime.Now.AddHours(5)), new(new(LimitKind.Program, "a.exe", "Some Program With a Rather Long Name", 20), 1200, false)];
+                List<LimitView> limits = [new(new(LimitKind.Game, "VRChat", "", 90), 47 * 60, true, 43 * 60), new(new(LimitKind.Site, "bilibili.com", "", 30), 12 * 60, false, 18 * 60, new("", 60, t), DateTime.Now.AddHours(5)), new(new(LimitKind.Program, "a.exe", "Some Program With a Rather Long Name", 20), 1200, false, 0), new(new(LimitKind.Game, "Stardew Valley", "", 0, rules.Hours.Slots), 0, false, 3000)];
                 m.GetType().GetMethod("Render", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(m, [new Status(true, true, t, t, "", t.AddHours(3), t.AddHours(3), false, false, 9, [], [], ["qidian.com"], rules, [], new(t.AddHours(5), TimeSpan.FromHours(6)), t.AddHours(5), false, new(rules.Hours with { Slots = [rules.Hours.Slots[0]] }, t.AddHours(6)), t.AddHours(6), 2, limits)]);
                 for (int i = 0; i < 5; i++) { All<NavItem>(m).ElementAt(i).Checked = true; Shot(m, N("7" + "abcde"[i])); }
                 Check(m, "waiting");
@@ -75,7 +76,7 @@ static class P
                 Check(m, "everyday");
                 m.GetType().GetMethod("Render", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(m, [new Status(false, true, t, t, "", t.AddHours(3), t.AddHours(3), false, false, 0, [], [], ["qidian.com"], rules, [], GraceLeft: 3)]);
                 All<NavItem>(m).ElementAt(3).Checked = true; Shot(m, N("8g")); Check(m, "no limits"); m.Size = m.MinimumSize; Check(m, "smallest window"); All<NavItem>(m).ElementAt(3).Checked = true; Shot(m, N("8h")); m.ClientSize = new(880, 640);
-                foreach (var (d, n) in new[] { (new LimitDialog(games), "9a"), (new LimitDialog([], limits[1]), "9b"), (new LimitDialog([]), "9c") }) using (d) During(d, () => Shot(d, N(n)));
+                foreach (var (d, n) in new[] { (new LimitDialog(games), "9a"), (new LimitDialog([], limits[1]), "9b"), (new LimitDialog([]), "9c"), (new LimitDialog([], limits[3]), "9d") }) using (d) During(d, () => Shot(d, N(n)));
                 All<NavItem>(m).ElementAt(2).Checked = true; var plus = All<Button>(m).First(b => b.Text.StartsWith('+')); var save = Get<Button>(m, "_save");
                 Console.WriteLine($"save OK before: {!save.Enabled}"); plus.PerformClick(); plus.PerformClick(); Application.DoEvents();
                 Console.WriteLine($"added OK {Get<SlotEditor>(m, "_slots").Slots.Count == rules.Hours.Slots.Count + 2 && save.Enabled}"); Shot(m, N("8f")); Check(m, "after opening again");

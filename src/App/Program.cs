@@ -55,7 +55,7 @@ sealed class MainForm : Form
     // Games and websites
     readonly TableLayoutPanel _limits = Table();
     SiteInput _site = null!;
-    readonly TableLayoutPanel _daily = new() { ColumnCount = 3, AutoScroll = true };
+    readonly TableLayoutPanel _daily = new() { ColumnCount = 3, AutoSize = true, Dock = DockStyle.Top };
     readonly Dictionary<string, (Label Used, RoundButton? Switch)> _dailyRows = [];
     readonly Dictionary<string, int> _dailyWarned = [];
     string _dailyListed = "-";
@@ -122,11 +122,10 @@ sealed class MainForm : Form
     {
         var box = new RoundBox(_limits) { Dock = DockStyle.Top, Height = 152 }; _site = new(Button(T("封网站"), AddSite));
         _daily.ColumnStyles.Add(new(SizeType.Percent, 100)); _daily.ColumnStyles.Add(new(SizeType.AutoSize)); _daily.ColumnStyles.Add(new(SizeType.AutoSize));
-        _daily.Padding = new(0, 0, SystemInformation.VerticalScrollBarWidth, 0); // keeps the buttons clear of the scroll bar when there are many
-        var daily = new RoundBox(_daily);
+        var scroll = new Panel { AutoScroll = true }; scroll.Controls.Add(_daily); var daily = new RoundBox(scroll); // scrolls only when there are many
         return Filled(daily, box, new Label { Text = T("再封一个网站"), AutoSize = true, Margin = new(0, 4, 0, 0) }, _site,
             Ends(T("不是 Steam 的游戏，也可以选它的程序一起锁"), Button(T("选择程序"), AddMark)),
-            Ends(T("单独限时：每天用够了就关，第二天恢复"), Button("+  " + T("添加限时"), () => EditLimit(null))), daily);
+            Ends(T("单独限时：每天定量，或只在固定时段能用"), Button("+  " + T("添加限时"), () => EditLimit(null))), daily);
     }
 
     /// <summary>Words on the left, a button on the right.</summary>
@@ -140,7 +139,7 @@ sealed class MainForm : Form
     void ShowDaily(IReadOnlyList<LimitView> all)
     {
         // Rows are made anew only when the list changes; the minutes are updated in place.
-        var key = string.Join('\n', all.Select(v => v.Limit.Key));
+        var key = string.Join('\n', all.Select(v => v.Limit.Key + (v.Limit.Slots is null)));
         if (key != _dailyListed)
         {
             _dailyListed = key; _dailyRows.Clear(); _daily.SuspendLayout();
@@ -151,22 +150,22 @@ sealed class MainForm : Form
             {
                 var id = all[i].Limit.Key; _daily.RowStyles.Add(new(SizeType.AutoSize));
                 RoundButton Small(string text, Func<Task> click) { var b = Button(text, click); b.Small = true; b.Margin = new(6, 1, 0, 1); return b; }
-                var used = new Label { AutoSize = true, ForeColor = Look.Muted, Anchor = AnchorStyles.Right, TextAlign = ContentAlignment.MiddleRight, Margin = new(6, 5, 6, 5) };
+                var used = new Label { AutoSize = true, ForeColor = Look.Muted, MaximumSize = new(LogicalToDeviceUnits(270), 0), Anchor = AnchorStyles.Right, TextAlign = ContentAlignment.MiddleRight, Margin = new(6, 5, 6, 5) };
                 var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new(0), Anchor = AnchorStyles.Right };
-                var flip = all[i].Limit.Kind == LimitKind.Site ? Small(T("开始用"), () => Flip(id)) : null;
+                var flip = all[i].Limit is { Kind: LimitKind.Site, Slots: null } ? Small(T("开始用"), () => Flip(id)) : null;
                 if (flip is not null) buttons.Controls.Add(flip);
                 buttons.Controls.Add(Small(T("修改"), () => EditLimit(id)));
                 _daily.Controls.Add(new Label { Text = all[i].Limit.Name, AutoSize = false, AutoEllipsis = true, Height = 24, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = new(6, 4, 0, 4) }, 0, i);
                 _daily.Controls.Add(used, 1, i); _daily.Controls.Add(buttons, 2, i); _dailyRows[id] = (used, flip);
             }
-            _daily.RowCount = all.Count + 1; _daily.RowStyles.Add(new(SizeType.Percent, 100)); _daily.ResumeLayout(); // the empty last row takes the space that is left
+            _daily.ResumeLayout();
         }
         foreach (var v in all)
         {
             var (used, flip) = _dailyRows[v.Limit.Key];
-            var text = v.LeftSeconds == 0 ? T("今天的 {0} 分钟用完了", v.Limit.Minutes) : T("今天用了 {0} / {1} 分钟", v.UsedSeconds / 60, v.Limit.Minutes);
-            if (v.NewMinutes is { } n) text += "\n" + (n == 0 ? T("{0} 起不限时", Short(v.NewLocal)) : T("{0} 起每天 {1} 分钟", Short(v.NewLocal), n));
-            used.Text = text; used.ForeColor = v.LeftSeconds == 0 ? Look.Red : v.Running ? Look.Green : Look.Muted;
+            var text = v.Limit.Hours is { } h ? (v.LeftSeconds == 0 ? T("现在不能用") : T("现在能用")) + "\n" + h.Describe() : v.LeftSeconds == 0 ? T("今天的 {0} 分钟用完了", v.Limit.Minutes) : T("今天用了 {0} / {1} 分钟", v.UsedSeconds / 60, v.Limit.Minutes);
+            if (v.New is { } n) text += "\n" + (n.Removes ? T("{0} 起不限时", Short(v.NewLocal)) : T("{0} 起：{1}", Short(v.NewLocal), LimitDialog.Words(n.Minutes, n.Slots)));
+            used.Text = text; used.ForeColor = v.LeftSeconds == 0 ? Look.Red : v.Running || v.Limit.Slots is not null ? Look.Green : Look.Muted;
             if (flip is not null) { flip.Text = v.Running ? T("停") : T("开始用"); }
         }
     }
@@ -186,7 +185,7 @@ sealed class MainForm : Form
         if (key is not null && now is null) return;
         using var d = new LimitDialog(now is null ? Detector.SteamGames(SteamLocator.Roots(SteamLocator.InstallPath())) : [], now);
         if (d.ShowDialog(this) != DialogResult.OK || d.Result is not { } r) return;
-        if (now is null && !Ask(T("{0}：每天最多 {1} 分钟，立即生效。\n用完时会直接关掉，请提前存档。以后想加时间或取消，要等 6 小时。", d.Subject, d.Minutes) + "\n\n" + T("要继续吗？"))) return;
+        if (now is null && !Ask(T("{0}：{1}，立即生效。\n时间一到会直接关掉，请提前存档。以后想放宽或取消，要等 6 小时。", d.Subject, LimitDialog.Words(r.Minutes, r.Slots)) + "\n\n" + T("要继续吗？"))) return;
         await Send(r);
     }
 
@@ -200,6 +199,7 @@ sealed class MainForm : Form
     void Open(int page)
     {
         _page = page; _body.Controls.Clear(); var c = _pages[page].Page; c.Dock = DockStyle.Fill; _body.Controls.Add(c);
+        foreach (var t in new[] { _rules, _limits }) { t.AutoScroll = false; t.AutoScroll = true; } // forgets the scroll bar from before the page had its size
         if (page == 1) FillSpans();
         if (page == 2) FillSlots();
         Head();
@@ -321,14 +321,14 @@ sealed class MainForm : Form
         if (_lastBlock is { } last && newest > last)
         {
             var fresh = s.Blocks.Where(b => b.Seq > last).ToList();
-            Balloon(T("已关闭 {0}", Names(fresh.Select(b => b.Program).Distinct())), fresh.All(b => b.Daily) ? T("今天的时长已经用完，明天恢复") : s.NextChangeLocal is { } n ? T("下次开放：{0}", When(n)) : T("目前没有下次开放时间。"));
+            Balloon(T("已关闭 {0}", Names(fresh.Select(b => b.Program).Distinct())), fresh.All(b => b.Daily) ? T("超出了你给它单独设的时间") : s.NextChangeLocal is { } n ? T("下次开放：{0}", When(n)) : T("目前没有下次开放时间。"));
         }
         _lastBlock = newest;
         foreach (var v in s.Limits ?? [])
         {
             // Once at five minutes and once at one minute; more than that means a new day or more time.
             int stage = v.LeftSeconds > 300 ? 0 : v.LeftSeconds > 60 ? 1 : 2;
-            if (v.Running && v.LeftSeconds > 0 && stage > _dailyWarned.GetValueOrDefault(v.Limit.Key)) Balloon(T("{0}：今天还剩 {1} 分钟", v.Limit.Name, (v.LeftSeconds + 59) / 60), T("请及时存档。"));
+            if (v.Running && v.LeftSeconds > 0 && stage > _dailyWarned.GetValueOrDefault(v.Limit.Key)) Balloon(T("{0}：还剩 {1} 分钟", v.Limit.Name, (v.LeftSeconds + 59) / 60), T("请及时存档。"));
             _dailyWarned[v.Limit.Key] = stage;
         }
         if (s.Locked || s.NextChangeUtc is not { } close || s.Utc is not { } now) return;

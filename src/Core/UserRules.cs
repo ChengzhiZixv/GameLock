@@ -7,6 +7,18 @@ namespace GameLock.Core;
 /// <param name="Days">Days of the week, 0 = Sunday like <see cref="DayOfWeek"/>.</param>
 public sealed record Slot(List<int> Days, TimeSpan From, TimeSpan Until)
 {
+    /// <summary>Null when these periods can be used, otherwise what is wrong with them.</summary>
+    public static string? Problem(List<Slot> slots)
+    {
+        if (slots.Count is 0 or > 50) return T("请至少添加一个开放时段");
+        foreach (var x in slots)
+        {
+            if (x?.Days is not { Count: > 0 } || x.Days.Any(d => d is < 0 or > 6)) return T("请至少勾选一天");
+            if (x.From < TimeSpan.Zero || x.Until > TimeSpan.FromHours(24) || x.Until - x.From < UserRules.ShortestWindow) return T("每个开放时段至少 15 分钟，而且要在同一天之内");
+        }
+        return null;
+    }
+
     static readonly int[] Order = [1, 2, 3, 4, 5, 6, 0]; // Monday first
     static string[] Names => [T("周日"), T("周一"), T("周二"), T("周三"), T("周四"), T("周五"), T("周六")];
 
@@ -73,13 +85,8 @@ public sealed record UserRules(Hours Hours, List<string> AllowedGames, bool Forb
     public string? Problem()
     {
         if (Hours?.Slots is null || AllowedGames is null || Sites is null) return T("设置不完整");
-        if (Hours.Slots.Count is 0 or > 50) return T("请至少添加一个开放时段");
+        if (Slot.Problem(Hours.Slots) is { } p) return p;
         if (Hours.EndLocal <= (Hours.StartLocal ?? DateTime.MinValue)) return T("结束日期不能早于开始日期");
-        foreach (var x in Hours.Slots)
-        {
-            if (x?.Days is not { Count: > 0 } || x.Days.Any(d => d is < 0 or > 6)) return T("请至少勾选一天");
-            if (x.From < TimeSpan.Zero || x.Until > TimeSpan.FromHours(24) || x.Until - x.From < ShortestWindow) return T("每个开放时段至少 15 分钟，而且要在同一天之内");
-        }
         if (AllowedGames.Any(g => string.IsNullOrWhiteSpace(g) || g.IndexOfAny(['\\', '/']) >= 0 || g is "." or "..")) return T("游戏名称无效");
         foreach (var s in Sites)
         {

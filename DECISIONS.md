@@ -22,6 +22,8 @@
 ## Daily limits
 
 - Asked for by the user for single games, programs and websites that are needed every day but easy to overuse. Set one at a time in a box of its own; games get no limit by default.
+- Two kinds, one per item: minutes a day at any time, or periods of its own. "At any time" means within what is open anyway.
+- Minutes and periods cannot be compared, so changing from one to the other waits 6 hours. Without trusted time an item with periods is closed.
 - A limit only takes time away. It never opens anything the hours, a lock or an all-day block keeps closed, and an exception day does not lift it.
 - Running time counts, also in the background: the service runs outside the desktop and cannot see which window is in front.
 - The service cannot see what a browser shows either. A limited website is therefore blocked until the user presses Start; then the time runs until Stop, the limit or a restart of the service.

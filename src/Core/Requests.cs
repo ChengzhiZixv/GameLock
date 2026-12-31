@@ -121,35 +121,35 @@ public sealed class RequestHandler(
     {
         if (store.Damaged) return new(false, "锁定记录已损坏，当前保持全部锁定");
         LimitResult result;
-        if (r.Key is { } key) result = limits.Change(key, r.Minutes);
+        if (r.Key is { } key) result = limits.Change(key, r.Minutes, r.Slots);
         else
         {
             DailyLimit wanted;
             if (r.Game is { } g)
             {
                 if (string.IsNullOrWhiteSpace(g) || g.Length > 200 || g.IndexOfAny(['\\', '/']) >= 0 || g is "." or "..") return new(false, "游戏名称无效");
-                wanted = new(LimitKind.Game, g, "", r.Minutes);
+                wanted = new(LimitKind.Game, g, "", r.Minutes, r.Slots);
             }
             else if (r.Site is not null)
             {
                 if (Sites.Normalize(r.Site) is not { } d) return new(false, "请输入正确的网址，例如 example.com");
                 if (Sites.IsNeeded(d)) return new(false, "这个网站不能封：对时或 Claude 要用到它");
                 if (store.BlockedSites.Any(b => d == b || d.EndsWith("." + b, StringComparison.Ordinal))) return new(false, "{0} 已经全天封掉了", Args: [d]);
-                wanted = new(LimitKind.Site, d, "", r.Minutes);
+                wanted = new(LimitKind.Site, d, "", r.Minutes, r.Slots);
             }
             else if (Program(r, out var path, out var i) is { } wrong) return wrong;
-            else wanted = new(LimitKind.Program, Path.GetFileName(path), i.ProductName, r.Minutes);
+            else wanted = new(LimitKind.Program, Path.GetFileName(path), i.ProductName, r.Minutes, r.Slots);
             result = limits.Set(wanted);
         }
         return result switch
         {
             LimitResult.Applied => new(true, "限时已经生效"),
-            LimitResult.Waiting => new(true, "比现在宽，6 小时后生效。在那之前仍按原来的时长。"),
-            LimitResult.Unchanged => new(true, "每天的时长不变"),
+            LimitResult.Waiting => new(true, "6 小时后生效。在那之前仍按原来的限制。"),
+            LimitResult.Unchanged => new(true, "限制不变"),
             LimitResult.TooMany => new(false, "限时数量已达上限"),
             LimitResult.NoTrustedTime => new(false, NoTime),
             LimitResult.Unknown => new(false, "找不到这个限时"),
-            _ => new(false, "每天的时长要在 1 到 1439 分钟之间"),
+            _ => new(false, "设置不正确：每天 1 到 1439 分钟，或者至少一个 15 分钟以上的时段"),
         };
     }
 

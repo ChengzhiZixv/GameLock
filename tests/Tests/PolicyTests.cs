@@ -166,12 +166,43 @@ public class EngineTests : IDisposable
         Send(new { op = "setLimit", game = "vrchat", minutes = 30 }); Assert.Equal(30, Limit().Limit.Minutes); // the same game, not a second limit
         foreach (int more in new[] { 90, 0 })
         {
-            Assert.True(Send(new { op = "setLimit", key, minutes = more }).Ok); Assert.Equal((30, more), (Limit().Limit.Minutes, Limit().NewMinutes));
+            Assert.True(Send(new { op = "setLimit", key, minutes = more }).Ok); Assert.Equal((30, (int?)more), (Limit().Limit.Minutes, Limit().New?.Minutes));
         }
-        Send(new { op = "setLimit", key, minutes = 30 }); Assert.Null(Limit().NewMinutes); Send(new { op = "setLimit", key, minutes = 90 }); (_store, _engine, _handler) = Build();
-        _clock.UtcNow = t.AddHours(6).AddSeconds(-1); _limits.Tick(); Assert.Equal(30, Limit().Limit.Minutes); _clock.UtcNow = t.AddHours(6); _limits.Tick(); Assert.Equal(90, Limit().Limit.Minutes); Assert.Null(Limit().NewMinutes);
+        Send(new { op = "setLimit", key, minutes = 30 }); Assert.Null(Limit().New?.Minutes); Send(new { op = "setLimit", key, minutes = 90 }); (_store, _engine, _handler) = Build();
+        _clock.UtcNow = t.AddHours(6).AddSeconds(-1); _limits.Tick(); Assert.Equal(30, Limit().Limit.Minutes); _clock.UtcNow = t.AddHours(6); _limits.Tick(); Assert.Equal(90, Limit().Limit.Minutes); Assert.Null(Limit().New?.Minutes);
         Send(new { op = "setLimit", key, minutes = 0 }); _clock.UtcNow = null; Assert.False(Send(new { op = "setLimit", key, minutes = 1000 }).Ok); _limits.Tick(); Assert.Single(Now.Limits!);
         _clock.UtcNow = t.AddHours(12); _limits.Tick(); Assert.Empty(Now.Limits!); (_store, _engine, _handler) = Build(); Assert.Empty(Now.Limits!);
+    }
+
+    [Fact] public void A_game_with_its_own_hours_runs_only_in_them()
+    {
+        int[] all = [0, 1, 2, 3, 4, 5, 6]; DateTime At(string t) => Z.Utc("2027-03-02 " + t, Z.La); _clock.UtcNow = At("12:59"); _procs.Running[1] = Vr;
+        Assert.True(Send(new { op = "setLimit", game = "VRChat", slots = new[] { Slot(all, 13, 14), Slot([1], 15, 16) } }).Ok); _limits.Tick(); Assert.Equal([Vr], _procs.Killed); Assert.Equal(0, Limit().LeftSeconds);
+        _clock.UtcNow = At("13:00"); _procs.Running[2] = Vr; _limits.Tick(); Assert.Single(_procs.Killed); Assert.Equal(3600, Limit().LeftSeconds); Assert.True(Limit().Running);
+        (_store, _engine, _handler) = Build(); _limits.Tick(); Assert.Single(_procs.Killed); _clock.UtcNow = At("14:00"); _limits.Tick(); Assert.Equal(2, _procs.Killed.Count);
+        _clock.UtcNow = At("15:30"); _procs.Running[3] = Vr; _limits.OnProcessStarted(3); Assert.Equal(3, _procs.Killed.Count); // Tuesday
+        _clock.UtcNow = null; _procs.Running[4] = Vr; _limits.Tick(); Assert.Equal(4, _procs.Killed.Count); // no trusted time: closed
+        _clock.UtcNow = Z.Utc("2027-03-02 15:00", Z.La); Send(new { op = "setLimit", game = "G", slots = new[] { Slot(all, 15, 16) } }); _procs.Running[5] = Game; _limits.Tick(); _engine.Enforce(); Assert.Equal(Game, _procs.Killed[^1]); // the general hours still count
+    }
+
+    [Fact] public void Changing_own_hours_or_the_kind_of_limit_waits_unless_stricter()
+    {
+        int[] all = [0, 1, 2, 3, 4, 5, 6]; var t = _clock.UtcNow!.Value; Send(new { op = "setLimit", game = "VRChat", slots = new[] { Slot(all, 13, 16) } }); var key = Limit().Limit.Key;
+        Send(new { op = "setLimit", key, slots = new[] { Slot(all, 14, 16) } }); Assert.Null(Limit().New); Assert.Equal(TimeSpan.FromHours(14), Limit().Limit.Slots![0].From);
+        Send(new { op = "setLimit", key, slots = new[] { Slot(all, 14, 17) } }); Assert.NotNull(Limit().New!.Slots); Assert.Equal(TimeSpan.FromHours(16), Limit().Limit.Slots![0].Until);
+        Send(new { op = "setLimit", key, slots = new[] { Slot(all, 14, 16) } }); Assert.Null(Limit().New); // the present hours again: withdrawn
+        Send(new { op = "setLimit", key, minutes = 60 }); Assert.Equal(60, Limit().New!.Minutes); Assert.NotNull(Limit().Limit.Slots); (_store, _engine, _handler) = Build();
+        _clock.UtcNow = t.AddHours(6); _limits.Tick(); Assert.Equal((60, null), (Limit().Limit.Minutes, Limit().Limit.Slots));
+        Send(new { op = "setLimit", key, slots = new[] { Slot(all, 14, 15) } }); Assert.Null(Limit().Limit.Slots); _clock.UtcNow = t.AddHours(12); _limits.Tick(); Assert.NotNull(Limit().Limit.Slots);
+        Send(new { op = "setLimit", key }); Assert.True(Limit().New!.Removes); _clock.UtcNow = t.AddHours(18); _limits.Tick(); Assert.Empty(Now.Limits!);
+        foreach (var bad in new object[] { Array.Empty<object>(), new object?[] { null }, new[] { Slot([], 1, 2) }, new[] { Slot([9], 1, 2) }, new[] { Slot(all, 3, 3) } }) Assert.False(Send(new { op = "setLimit", game = "VRChat", slots = bad }).Ok); Assert.Empty(Now.Limits!);
+    }
+
+    [Fact] public void A_site_with_its_own_hours_opens_and_closes_by_itself()
+    {
+        _clock.UtcNow = Z.Utc("2027-03-02 12:59", Z.La); Send(new { op = "setLimit", site = "example.com", slots = new[] { Slot([0, 1, 2, 3, 4, 5, 6], 13, 14) } }); _limits.Tick(); Assert.Equal(["example.com"], _limits.ClosedSites); Assert.False(Send(new { op = "openSite", key = Limit().Limit.Key }).Ok);
+        int told = _siteChanges; _limits.Tick(); Assert.Equal(told, _siteChanges); _clock.UtcNow = Z.Utc("2027-03-02 13:00", Z.La); _limits.Tick(); Assert.Empty(_limits.ClosedSites); Assert.Equal(told + 1, _siteChanges);
+        _clock.UtcNow = Z.Utc("2027-03-02 14:00", Z.La); _limits.Tick(); Assert.Equal(["example.com"], _limits.ClosedSites); Assert.Equal(told + 2, _siteChanges); _clock.UtcNow = null; Assert.Equal(["example.com"], _limits.ClosedSites);
     }
 
     [Fact] public void A_limited_site_opens_only_while_its_time_runs()
