@@ -45,11 +45,11 @@ public class EndToEndTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    [Fact] public void A_limited_program_runs_for_its_minute_and_is_then_closed()
+    [Theory] [InlineData(false)] [InlineData(true)] public void A_limited_program_runs_for_its_minute_and_is_then_closed(bool folder)
     {
         _exe = Path.Combine(_d.Path, "games", "Dummy", "dummy.exe"); Directory.CreateDirectory(Path.GetDirectoryName(_exe)!); File.Copy(Path.Combine(AppContext.BaseDirectory, "dummy.exe"), _exe); _clock.UtcNow = Z.Utc("2027-03-01 21:00", Z.La);
         var store = Sch.Store(Path.Combine(_d.Path, "state")); var limits = new DailyLimits(store, _clock, new FakeZone(Z.La), _mono, new Fenced(_d.Path), ExeInfoReader.Read, (_, _) => false, _ => Interlocked.Increment(ref _closed), () => { });
-        Assert.Equal(LimitResult.Applied, limits.Set(new(LimitKind.Program, "dummy.exe", "GameLock Test Dummy", 1))); _loop = new Thread(() => { while (!_stop.IsCancellationRequested) { limits.Tick(); Thread.Sleep(DailyLimits.Every); } }); _loop.Start();
+        Assert.Equal(LimitResult.Applied, limits.Set(folder ? new(LimitKind.Folder, "Games", "", 1, null, [new(LimitKind.Game, "Other"), new(LimitKind.Program, "dummy.exe", "GameLock Test Dummy")]) : new(LimitKind.Program, "dummy.exe", "GameLock Test Dummy", 1))); _loop = new Thread(() => { while (!_stop.IsCancellationRequested) { limits.Tick(); Thread.Sleep(DailyLimits.Every); } }); _loop.Start();
         var w = Stopwatch.StartNew(); using var p = Process.Start(_exe)!; Assert.True(p.WaitForExit(70_000)); output.WriteLine($"closed after {w.Elapsed.TotalSeconds:0.0} s, limit 60 s"); Assert.InRange(w.Elapsed.TotalSeconds, 58, 63); Assert.Equal(1, _closed);
         w.Restart(); try { using var q = Process.Start(_exe)!; Assert.True(q.WaitForExit(5000)); } catch (Win32Exception e) when (e.NativeErrorCode == 5) { } Assert.True(SpinWait.SpinUntil(() => _closed > 1, 300)); output.WriteLine($"second start closed after {w.ElapsedMilliseconds} ms"); Assert.True(w.ElapsedMilliseconds < 1000);
     }

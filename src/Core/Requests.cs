@@ -6,13 +6,13 @@ namespace GameLock.Core;
 public static class Wire
 {
     public const string PipeName = "GameLock.v1";
-    public const int MaxRequestBytes = 16 * 1024;
+    public const int MaxRequestBytes = 64 * 1024;
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 }
 
 public sealed record Request(string? Op, bool Permanent = false, DateTime? Start = null, DateTime? End = null, string? Path = null, string? Code = null, string? Site = null, int[]? Answers = null, List<Slot>? Slots = null,
-    string? Game = null, string? Key = null, int Minutes = 0);
+    string? Game = null, string? Key = null, int Minutes = 0, string? Folder = null, List<LimitItem>? Items = null);
 
 public sealed record LockView(bool Permanent, DateTime Start, DateTime End);
 public sealed record MarkView(string FileName, string ProductName);
@@ -121,13 +121,22 @@ public sealed class RequestHandler(
     {
         if (store.Damaged) return new(false, "锁定记录已损坏，当前保持全部锁定");
         LimitResult result;
-        if (r.Key is { } key) result = limits.Change(key, r.Minutes, r.Slots);
+        if (r.Items is { } items && WrongItems(items) is { } no) return no;
+        if (r.Key is { } key) result = limits.Change(key, r.Minutes, r.Slots, r.Items);
         else
         {
             DailyLimit wanted;
-            if (r.Game is { } g)
+            if (r.Folder is { } f)
             {
-                if (string.IsNullOrWhiteSpace(g) || g.Length > 200 || g.IndexOfAny(['\\', '/']) >= 0 || g is "." or "..") return new(false, "游戏名称无效");
+                f = f.Trim();
+                if (f.Length is 0 or > 40 || f.Any(char.IsControl)) return new(false, "请给夹子起个名字，最多 40 个字");
+                if (r.Items is null) return new(false, "请至少选一个软件");
+                wanted = new(LimitKind.Folder, f, "", r.Minutes, r.Slots, r.Items);
+                if (store.Limits.Any(l => l.Key == wanted.Key)) return new(false, "已经有同名的夹子了");
+            }
+            else if (r.Game is { } g)
+            {
+                if (!IsFolderName(g)) return new(false, "游戏名称无效");
                 wanted = new(LimitKind.Game, g, "", r.Minutes, r.Slots);
             }
             else if (r.Site is not null)
@@ -151,6 +160,23 @@ public sealed class RequestHandler(
             LimitResult.Unknown => new(false, "找不到这个限时"),
             _ => new(false, "设置不正确：每天 1 到 1439 分钟，或者至少一个 15 分钟以上的时段"),
         };
+    }
+
+    static bool IsFolderName(string? g) => !string.IsNullOrWhiteSpace(g) && g.Length <= 200 && g.IndexOfAny(['\\', '/']) < 0 && g is not ("." or "..");
+
+    /// <returns>Null when a folder may hold these. Programs are judged again by their real path when they run.</returns>
+    Reply? WrongItems(List<LimitItem> items)
+    {
+        if (items.Count == 0) return new(false, "请至少选一个软件");
+        if (items.Count > DailyLimit.MostItems) return new(false, "一个夹子最多放 {0} 个软件", Args: [DailyLimit.MostItems.ToString()]);
+        foreach (var i in items)
+        {
+            if (i is null || !IsFolderName(i.Target) || i.Product is null or { Length: > 300 } || i.Title is null or { Length: > 200 }) return new(false, "请求无效");
+            if (i.Kind == LimitKind.Game) continue;
+            if (i.Kind != LimitKind.Program || !i.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return new(false, "请求无效");
+            if (Protected.Is(i.Target, new(i.Product, "", ""), windowsDir, installDir)) return new(false, "{0} 受保护，不能限制", Args: [i.Title is { Length: > 0 } t ? t : i.Target]);
+        }
+        return null;
     }
 
     Reply CloseSite(Request r) { limits.CloseSite(r.Key ?? ""); return new(true, "已停止计时，网站重新封上"); }

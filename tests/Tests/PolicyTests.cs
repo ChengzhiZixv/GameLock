@@ -144,6 +144,61 @@ public class EngineTests : IDisposable
         _clock.UtcNow = Z.Utc("2027-03-02 00:00", Z.La); _procs.Running[9] = Vr; Run(1); Assert.Equal(5, _procs.Killed.Count); Assert.InRange(Limit().UsedSeconds, 55, 61);
     }
 
+    static readonly object VrItem = new { kind = 0, target = "VRChat", product = "", title = "VRChat" }, GItem = new { kind = 0, target = "G", product = "", title = "G" };
+
+    [Fact] public void Everything_in_a_folder_shares_one_time()
+    {
+        const string g = @"D:\steamapps\common\G\other.exe", rest = @"D:\steamapps\common\Else\x.exe";
+        Assert.True(Send(new { op = "setLimit", folder = " Games ", minutes = 10, items = new[] { VrItem, GItem } }).Ok); Assert.Equal("Games", Limit().Limit.Name);
+        _procs.Running[1] = Vr; _procs.Running[3] = rest; Run(4); _procs.Running[2] = g; Run(2); Assert.InRange(Limit().UsedSeconds, 355, 362); // both at once count once
+        _procs.Running.Remove(1); Run(3.8); Assert.Empty(_procs.Killed); _procs.Running[4] = Vr; Run(0.5); Assert.Equal([g, Vr], _procs.Killed.Order()); Assert.Equal([3], _procs.Running.Keys);
+        _procs.Running[5] = Vr; _limits.OnProcessStarted(5); Assert.Equal(3, _procs.Killed.Count); (_store, _engine, _handler) = Build(); _procs.Running[6] = g; _limits.Tick(); Assert.Equal(4, _procs.Killed.Count); Assert.Equal(2, Limit().Limit.Items!.Count);
+        _clock.UtcNow = Z.Utc("2027-03-03 21:00", Z.La); _procs.Running[7] = g; _limits.Tick(); Assert.Equal(4, _procs.Killed.Count);
+    }
+
+    [Fact] public void A_game_in_a_folder_still_obeys_its_own_limit_and_other_folders()
+    {
+        Send(new { op = "setLimit", game = "VRChat", minutes = 5 }); Send(new { op = "setLimit", folder = "A", minutes = 20, items = new[] { VrItem, GItem } }); Send(new { op = "setLimit", folder = "B", minutes = 8, items = new[] { GItem } });
+        _procs.Running[1] = Vr; Run(5.2); Assert.Equal([Vr], _procs.Killed); Assert.InRange(Limit(1).UsedSeconds, 298, 303); Assert.Equal(0, Limit(2).UsedSeconds);
+        _procs.Running[2] = @"D:\steamapps\common\G\other.exe"; Run(7.8); Assert.Single(_procs.Killed); Run(0.5); Assert.Equal(2, _procs.Killed.Count); Assert.True(Limit(1).LeftSeconds > 0);
+    }
+
+    [Fact] public void Putting_into_a_folder_counts_at_once_and_taking_out_waits()
+    {
+        var t = _clock.UtcNow!.Value; Send(new { op = "setLimit", folder = "A", minutes = 60, items = new[] { VrItem } }); var key = Limit().Limit.Key;
+        Send(new { op = "setLimit", key, minutes = 60, items = new[] { VrItem, GItem } }); Assert.Equal(2, Limit().Limit.Items!.Count); Assert.Null(Limit().New);
+        Send(new { op = "setLimit", key, minutes = 30, items = new[] { GItem } }); Assert.Equal((2, 60), (Limit().Limit.Items!.Count, Limit().Limit.Minutes)); Assert.Single(Limit().New!.Items!); // stricter time does not hide taking something out
+        (_store, _engine, _handler) = Build(); _clock.UtcNow = t.AddHours(6).AddSeconds(-1); _limits.Tick(); Assert.Equal(2, Limit().Limit.Items!.Count);
+        _clock.UtcNow = t.AddHours(6); _limits.Tick(); Assert.Equal(("G", 30), (Assert.Single(Limit().Limit.Items!).Target, Limit().Limit.Minutes));
+        Send(new { op = "setLimit", key }); Assert.True(Limit().New!.Removes); Assert.Single(Now.Limits!); _clock.UtcNow = t.AddHours(12); _limits.Tick(); Assert.Empty(Now.Limits!);
+    }
+
+    [Fact] public void Bad_folders_are_refused()
+    {
+        object Of(string target, int kind = 1, string product = "P") => new { kind, target, product, title = "" };
+        object[] bad = [new { op = "setLimit", folder = "A", minutes = 5 }, new { op = "setLimit", folder = "A", minutes = 5, items = Array.Empty<object>() }, new { op = "setLimit", folder = " ", minutes = 5, items = new[] { VrItem } }, new { op = "setLimit", folder = new string('x', 41), minutes = 5, items = new[] { VrItem } },
+            new { op = "setLimit", folder = "A", items = new[] { VrItem } }, new { op = "setLimit", folder = "A", minutes = 5, items = new object?[] { null } }, new { op = "setLimit", folder = "A", minutes = 5, items = Enumerable.Range(0, 101).Select(i => Of(i + ".exe")).ToArray() },
+            .. new[] { Of("chrome.exe"), Of("x.exe", 1, "Windows Terminal"), Of("gamelock.exe"), Of(@"a\b.exe"), Of("x.txt"), Of("example.com", 2), Of("A", 3), Of("..", 0), Of("x.exe", 1, null!) }.Select(i => (object)new { op = "setLimit", folder = "A", minutes = 5, items = new[] { VrItem, i } })];
+        foreach (var b in bad) Assert.False(Send(b).Ok, b.ToString()); Assert.Empty(Now.Limits!);
+        Assert.True(Send(new { op = "setLimit", folder = "A", minutes = 5, items = new[] { VrItem } }).Ok); Assert.False(Send(new { op = "setLimit", folder = "a", minutes = 50, items = new[] { GItem } }).Ok); Assert.Equal(5, Assert.Single(Now.Limits!).Limit.Minutes);
+        Send(new { op = "setLimit", game = "G", minutes = 5 }); Assert.False(Send(new { op = "setLimit", key = Limit(1).Limit.Key, minutes = 5, items = new[] { VrItem } }).Ok);
+    }
+
+    [Fact] public void Programs_are_found_from_their_shortcuts()
+    {
+        var dir = Directory.CreateTempSubdirectory("gl-links").FullName;
+        try
+        {
+            string Exe(string name) { var p = Path.Combine(dir, name); Directory.CreateDirectory(Path.GetDirectoryName(p)!); File.WriteAllText(p, ""); return p; }
+            string update = Exe(@"D\Update.exe"), chat = Exe(@"D\app-1.0\Chat.exe"); Exe(@"D\packages\Chat.exe");
+            var links = new Dictionary<string, (string, string)?> { ["Chat"] = (update, "--processStart Chat.exe"), ["Zed"] = (Exe("zed.exe"), ""), ["Zed again"] = (Exe("zed.exe"), "-x"), ["Uninstall Zed"] = (Exe("zed2.exe"), ""), ["Other"] = (Exe("unins000.exe"), ""),
+                ["Chrome"] = (Exe("chrome.exe"), ""), ["Gone"] = (Path.Combine(dir, "gone.exe"), ""), ["Page"] = ("https://example.com", ""), ["Broken"] = null, ["Steam game"] = (Exe(@"steamapps\common\G\g.exe"), "") };
+            var found = InstalledPrograms.From(links.Keys.Select(k => k + ".lnk"), l => links[l[..^4]], p => new(Path.GetFileNameWithoutExtension(p), "", ""));
+            Assert.Equal([("Chat", "Chat.exe"), ("Zed", "zed.exe")], found.Select(f => (f.Title, f.Target)));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     [Fact] public void A_limit_never_opens_anything()
     {
         Send(new { op = "setLimit", game = "G", minutes = 600 }); _clock.UtcNow = Z.Utc("2027-03-01 23:00", Z.La); _procs.Running[1] = Game; _limits.Tick(); _engine.Enforce(); Assert.Equal([Game], _procs.Killed); Assert.Contains(_game, _denier.Denied);

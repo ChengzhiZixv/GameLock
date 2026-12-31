@@ -6,7 +6,7 @@ public class LanguageTests
 {
     static string Src([CallerFilePath] string me = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(me)!, @"..\..\src"));
     static IEnumerable<string> Files() => Directory.EnumerateFiles(Src(), "*.cs", SearchOption.AllDirectories).Where(f => !f.Contains(@"\Launcher\") && !f.Contains(@"\obj\") && !f.Contains(@"\bin\"));
-    static readonly string[] NotShown = ["火绒", "奇虎", "中文", "请选择界面语言。\\nChoose a language."];
+    static readonly string[] NotShown = ["火绒", "奇虎", "帮助", "官网", "修复", "中文", "请选择界面语言。\\nChoose a language."];
 
     [Fact] public void Every_text_has_a_translation_with_the_same_blanks()
     {

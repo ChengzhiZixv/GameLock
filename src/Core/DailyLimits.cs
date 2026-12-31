@@ -1,24 +1,35 @@
 namespace GameLock.Core;
 
-public enum LimitKind { Game, Program, Site }
+public enum LimitKind { Game, Program, Site, Folder }
 
-/// <summary>For one game, program or website: so many minutes a day at any time, or only certain periods. It only takes time away: whatever is locked anyway stays locked.</summary>
-/// <param name="Target">Folder below steamapps\common, file name of the program, or domain.</param>
+/// <summary>One game or program in a folder.</summary>
+/// <param name="Title">Only for display.</param>
+public sealed record LimitItem(LimitKind Kind, string Target, string Product = "", string Title = "")
+{
+    [System.Text.Json.Serialization.JsonIgnore] public string Key => $"{Kind}|{Target}|{Product}".ToLowerInvariant();
+}
+
+/// <summary>For one game, program or website, or for a folder of games and programs that share the time: so many minutes a day at any time, or only certain periods. It only takes time away: whatever is locked anyway stays locked.</summary>
+/// <param name="Target">Folder below steamapps\common, file name of the program, domain, or the name the user gave a folder.</param>
 /// <param name="Product">Product name, for programs only.</param>
 /// <param name="Minutes">Minutes a day. Not used when there are periods.</param>
 /// <param name="Slots">The only periods in which it may be used. Null: minutes a day count instead.</param>
-public sealed record DailyLimit(LimitKind Kind, string Target, string Product, int Minutes, List<Slot>? Slots = null)
+/// <param name="Items">What is in a folder. Null for everything else.</param>
+public sealed record DailyLimit(LimitKind Kind, string Target, string Product, int Minutes, List<Slot>? Slots = null, List<LimitItem>? Items = null)
 {
+    public const int MostItems = 100;
+    /// <summary>The games and programs this counts.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IEnumerable<LimitItem> Covers => Items ?? (Kind == LimitKind.Site ? [] : [new(Kind, Target, Product)]);
     [System.Text.Json.Serialization.JsonIgnore] public Hours? Hours => Slots is null ? null : new(DateTime.MinValue, Slots);
-    /// <summary>Whether this allows nothing that <paramref name="o"/> does not. Minutes and periods cannot be compared, so a change between them counts as looser.</summary>
-    public bool Within(DailyLimit o) => Slots is null ? o.Slots is null && Minutes <= o.Minutes : o.Slots is not null && Loosening.Within(Hours!, o.Hours!);
+    /// <summary>Whether this allows nothing that <paramref name="o"/> does not. Minutes and periods cannot be compared, so a change between them counts as looser. Taking something out of a folder is looser too.</summary>
+    public bool Within(DailyLimit o) => (o.Items ?? []).All(i => Items?.Any(x => x.Key == i.Key) == true) && (Slots is null ? o.Slots is null && Minutes <= o.Minutes : o.Slots is not null && Loosening.Within(Hours!, o.Hours!));
     public const int Most = 24 * 60 - 1;
     [System.Text.Json.Serialization.JsonIgnore] public string Key => $"{Kind}|{Target}|{Product}".ToLowerInvariant();
     [System.Text.Json.Serialization.JsonIgnore] public string Name => Kind == LimitKind.Program && Product != "" ? Product : Target;
 }
 
 /// <summary>A looser limit, or none any more (0 minutes and no periods). Has to wait.</summary>
-public sealed record PendingLimit(string Key, int Minutes, DateTime DueUtc, List<Slot>? Slots = null)
+public sealed record PendingLimit(string Key, int Minutes, DateTime DueUtc, List<Slot>? Slots = null, List<LimitItem>? Items = null)
 {
     [System.Text.Json.Serialization.JsonIgnore] public bool Removes => Minutes == 0 && Slots is null;
 }
@@ -42,7 +53,7 @@ public sealed class DailyLimits(
     readonly Lock _gate = new();
     readonly HashSet<string> _open = [];
     HashSet<string> _running = [];
-    Dictionary<int, (string Path, string? Key)> _seen = [];
+    Dictionary<int, (string Path, List<string> Keys)> _seen = [];
     DailyUsage? _usage;
     string _shut = "";
     TimeSpan? _last;
@@ -94,8 +105,8 @@ public sealed class DailyLimits(
             if (shut != _shut) { _shut = shut; sitesChanged(); }
 
             var active = _open.Where(limits.ContainsKey).ToHashSet(); var running = new HashSet<string>();
-            foreach (var (pid, path, key) in Processes(limits))
-                if (Blocked(limits[key])) Close(pid, path); else running.Add(key);
+            foreach (var (pid, path, keys) in Processes(limits))
+                if (keys.Any(k => Blocked(limits[k]))) Close(pid, path); else running.UnionWith(keys); // several programs of one folder count once
             _running = running; active.UnionWith(running);
 
             bool ended = false;
@@ -105,7 +116,7 @@ public sealed class DailyLimits(
                 if (!Blocked(limits[key])) continue;
                 ended = true;
                 if (_open.Remove(key)) sitesChanged();
-                foreach (var (pid, path, k) in Processes(limits)) if (k == key) Close(pid, path);
+                foreach (var (pid, path, keys) in Processes(limits)) if (keys.Contains(key)) Close(pid, path);
             }
             if (active.Count > 0 && (ended || now - _saved >= SaveEvery)) Save();
         }
@@ -115,36 +126,37 @@ public sealed class DailyLimits(
     public void OnProcessStarted(int pid)
     {
         lock (_gate)
-            if (store.Limits.Count > 0 && processes.PathOf(pid) is { } path && KeyOf(path, store.Limits) is { } key && Blocked(store.Limits.First(l => l.Key == key))) Close(pid, path);
+            if (store.Limits.Count > 0 && processes.PathOf(pid) is { } path && store.Limits.ToList() is var all && KeysOf(path, all).Any(k => Blocked(all.First(l => l.Key == k)))) Close(pid, path);
     }
 
-    List<(int Pid, string Path, string Key)> Processes(Dictionary<string, DailyLimit> limits)
+    List<(int Pid, string Path, List<string> Keys)> Processes(Dictionary<string, DailyLimit> limits)
     {
-        var next = new Dictionary<int, (string Path, string? Key)>(); var found = new List<(int, string, string)>();
+        var next = new Dictionary<int, (string Path, List<string> Keys)>(); var found = new List<(int, string, List<string>)>();
         if (limits.Values.All(l => l.Kind == LimitKind.Site)) return found;
         foreach (var pid in processes.ListPids())
         {
             if (pid == Environment.ProcessId || processes.PathOf(pid) is not { } path) continue;
             // Reading a program's details costs a disk access, so each process is judged once.
-            var key = _seen.TryGetValue(pid, out var s) && s.Path == path ? s.Key : KeyOf(path, limits.Values);
-            next[pid] = (path, key);
-            if (key is not null && limits.ContainsKey(key)) found.Add((pid, path, key));
+            var keys = _seen.TryGetValue(pid, out var s) && s.Path == path ? s.Keys : KeysOf(path, limits.Values);
+            next[pid] = (path, keys);
+            if (keys.Count > 0) found.Add((pid, path, keys));
         }
         _seen = next;
         return found;
     }
 
-    string? KeyOf(string path, IEnumerable<DailyLimit> limits)
+    /// <summary>Every limit that counts this program: its own and those of the folders it is in.</summary>
+    List<string> KeysOf(string path, IEnumerable<DailyLimit> limits)
     {
         ExeInfo? details = null;
-        foreach (var l in limits)
+        return [.. limits.Where(l => l.Covers.Any(Counts)).Select(l => l.Key)];
+        bool Counts(LimitItem i)
         {
-            if (l.Kind == LimitKind.Game && Allowed.InGame(path, l.Target)) return l.Key;
-            if (l.Kind != LimitKind.Program || !Path.GetFileName(path).Equals(l.Target, StringComparison.OrdinalIgnoreCase)) continue;
+            if (i.Kind == LimitKind.Game) return Allowed.InGame(path, i.Target);
+            if (i.Kind != LimitKind.Program || !Path.GetFileName(path).Equals(i.Target, StringComparison.OrdinalIgnoreCase)) return false;
             details ??= info(path);
-            if (details.ProductName.Equals(l.Product, StringComparison.OrdinalIgnoreCase) && !isProtected(path, details)) return l.Key;
+            return details.ProductName.Equals(i.Product, StringComparison.OrdinalIgnoreCase) && !isProtected(path, details);
         }
-        return null;
     }
 
     void Close(int pid, string path) { if (processes.Terminate(pid, path)) closed(path); }
@@ -173,7 +185,7 @@ public sealed class DailyLimits(
             if (now is not null && (none || !wanted.Within(now)))
             {
                 if (clock.UtcNow is not { } utc) return LimitResult.NoTrustedTime;
-                store.SavePendingLimits([.. waiting, new(now.Key, wanted.Minutes, utc + UninstallTimer.Wait, wanted.Slots)]);
+                store.SavePendingLimits([.. waiting, new(now.Key, wanted.Minutes, utc + UninstallTimer.Wait, wanted.Slots, wanted.Items)]);
                 return LimitResult.Waiting;
             }
             store.SavePendingLimits(waiting); // asking for the present or for less time drops a request for more
@@ -183,10 +195,10 @@ public sealed class DailyLimits(
         }
     }
 
-    /// <summary>The limit with this key and other minutes.</summary>
-    public LimitResult Change(string key, int minutes, List<Slot>? slots = null)
+    /// <summary>The limit with this key and other minutes, periods or, for a folder, contents.</summary>
+    public LimitResult Change(string key, int minutes, List<Slot>? slots = null, List<LimitItem>? items = null)
     {
-        lock (_gate) return store.Limits.FirstOrDefault(l => l.Key == key) is { } l ? Set(l with { Minutes = minutes, Slots = slots }) : LimitResult.Unknown;
+        lock (_gate) return store.Limits.FirstOrDefault(l => l.Key == key) is { } l ? l.Items is null && items is not null ? LimitResult.Invalid : Set(l with { Minutes = minutes, Slots = slots, Items = items ?? l.Items }) : LimitResult.Unknown;
     }
 
     void Put(string key, DailyLimit? limit)
@@ -204,7 +216,7 @@ public sealed class DailyLimits(
         if (clock.UtcNow is not { } now) return;
         var waiting = store.LoadPendingLimits(); var due = waiting.Where(p => now >= p.DueUtc).ToList();
         if (due.Count == 0) return;
-        foreach (var p in due) if (store.Limits.FirstOrDefault(l => l.Key == p.Key) is { } l) Put(p.Key, p.Removes ? null : l with { Minutes = p.Minutes, Slots = p.Slots });
+        foreach (var p in due) if (store.Limits.FirstOrDefault(l => l.Key == p.Key) is { } l) Put(p.Key, p.Removes ? null : l with { Minutes = p.Minutes, Slots = p.Slots, Items = p.Items ?? l.Items });
         store.SavePendingLimits([.. waiting.Except(due)]);
     }
 
