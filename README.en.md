@@ -16,6 +16,7 @@ A Windows program that helps you play fewer Steam games: outside the hours you c
 - **3 exception days a month:** play until 24:00 that day; when they are used up, you wait for the next month
 - **No new Steam games** (optional)
 - **Websites blocked all day** (optional, just paste the link; works best in Chrome and Edge)
+- **Daily limits:** set minutes a day for one game, program or website; it closes when they are used up and comes back the next day. A limit only makes things stricter: locked hours stay locked
 - **Changing the computer's clock does not help;** without network time everything stays locked
 - **Chinese and English interface**
 
@@ -37,11 +38,15 @@ The program has no code-signing certificate, so Windows or security software may
 | What | When it takes effect |
 |---|---|
 | Stricter hours, a lock, another program or website | at once |
+| A daily limit, or fewer minutes | at once |
 | Looser hours | after 6 hours; can be withdrawn |
+| More minutes, or no daily limit | after 6 hours; enter the present minutes again to withdraw |
 | Exception today | at once, 3 days a month; not through a lock you added |
 | Uninstall | 6 hours after the questions and the [code](docs/动态密码.md) (page in Chinese) |
 
 Locks you added, blocked websites, the always-allowed list and the download ban cannot be loosened one by one; you would have to uninstall. Locks you added and websites blocked after installation come back if you reinstall.
+
+**How daily limits count:** games and programs count while they are open, even in the background. The program cannot see how long you use a website, so a limited one stays blocked until you press Start, and is blocked again when you press Stop or the time runs out. Pages already open are stopped only when refreshed.
 
 If a fault stops you from using your computer, start Windows in Safe Mode. Game Lock does not run there.
 

@@ -47,7 +47,7 @@ public class PolicyTests
 public class EngineTests : IDisposable
 {
     readonly TempDir _d = new(); readonly FakeMono _mono = new(); readonly FakeClock _clock = new() { UtcNow = Z.Utc("2027-03-01 21:00", Z.La) };
-    readonly FakeZone _zone = new(Z.La); readonly FakeProcesses _procs = new(); readonly FakeDenier _denier = new(); int _siteChanges;
+    DailyLimits _limits = null!; readonly FakeZone _zone = new(Z.La); readonly FakeProcesses _procs = new(); readonly FakeDenier _denier = new(); int _siteChanges;
     static readonly byte[] Key = new byte[32]; FileStateStore _store; Engine _engine; RequestHandler _handler; readonly string _game;
     const string Game = @"D:\steamapps\common\G\g.exe";
 
@@ -59,7 +59,8 @@ public class EngineTests : IDisposable
         var p = new TargetPolicy(() => null, s.Rules.AllowedGames, () => s.Marks, ExeInfoReader.Read, Paths.WindowsDir, @"C:\Program Files\GameLock");
         var scan = new FakePolicy(p.IsBlocked, Path.Combine(_d.Path, "lib"));
         var e = new Engine(_clock, _zone, s, scan, _denier, _procs, _mono, _ => { });
-        return (s, e, new(e, s, _clock, new(Key, _clock, s.LoadAttempts, s.SaveAttempts), ExeInfoReader.Read, Paths.WindowsDir, @"C:\Program Files\GameLock", new(_clock, s.LoadUninstall, s.SaveUninstall), new(s, _clock, _zone), () => _siteChanges++));
+        _limits = new(s, _clock, _zone, _mono, _procs, ExeInfoReader.Read, (path, i) => Protected.Is(path, i, Paths.WindowsDir, @"C:\Program Files\GameLock"), path => e.Announce(path, daily: true), () => _siteChanges++);
+        return (s, e, new(e, s, _clock, new(Key, _clock, s.LoadAttempts, s.SaveAttempts), ExeInfoReader.Read, Paths.WindowsDir, @"C:\Program Files\GameLock", new(_clock, s.LoadUninstall, s.SaveUninstall), new(s, _clock, _zone), _limits, () => _siteChanges++));
     }
     Reply Send(object o) => _handler.Handle(JsonSerializer.Serialize(o));
 
@@ -126,6 +127,72 @@ public class EngineTests : IDisposable
     static readonly int[] Answers = [0, 1, 2, 3, 0, 1, 2, 3, 0, 3];
     string Valid => Totp.Code(Key, Totp.Step(_clock.UtcNow!.Value));
     Status Now => Send(new { op = "status" }).Status!;
+
+    const string Vr = @"D:\steamapps\common\VRChat\vrchat.exe";
+    LimitView Limit(int i = 0) => Now.Limits![i];
+    void Run(double minutes) { for (int i = 0; i < minutes * 60; i++) { _mono.Advance(TimeSpan.FromSeconds(1)); if (_clock.UtcNow is { } t) _clock.UtcNow = t.AddSeconds(1); _limits.Tick(); } }
+
+    [Fact] public void A_limited_game_is_closed_when_its_time_is_used_and_comes_back_the_next_day()
+    {
+        _procs.Running[1] = Vr; _procs.Running[2] = @"D:\steamapps\common\VRChat Tools\x.exe"; _procs.Running[3] = @"C:\Program Files\Google\Chrome\Application\chrome.exe"; _limits.Tick();
+        Assert.True(Send(new { op = "setLimit", game = "VRChat", minutes = 10 }).Ok); Run(4); Assert.InRange(Limit().UsedSeconds, 235, 241); Assert.True(Limit().Running); Assert.Empty(_procs.Killed);
+        _procs.Running.Remove(1); Run(5); Assert.InRange(Limit().UsedSeconds, 235, 241); Assert.False(Limit().Running); // only time in the game counts
+        _procs.Running[4] = Vr; Run(5.8); Assert.Empty(_procs.Killed); Run(0.5); Assert.Equal([Vr], _procs.Killed); Assert.True(Assert.Single(_engine.RecentBlocks).Daily); Assert.Equal([2, 3], _procs.Running.Keys.Order());
+        _procs.Running[5] = Vr; _limits.OnProcessStarted(5); _procs.Running[6] = Vr; _limits.Tick(); Assert.Equal(3, _procs.Killed.Count);
+        (_store, _engine, _handler) = Build(); _procs.Running[7] = Vr; _limits.Tick(); Assert.Equal(4, _procs.Killed.Count); // a restart gives nothing back
+        _clock.UtcNow = Z.Utc("2027-03-01 23:59", Z.La); _procs.Running[8] = Vr; _limits.Tick(); Assert.Equal(5, _procs.Killed.Count);
+        _clock.UtcNow = Z.Utc("2027-03-02 00:00", Z.La); _procs.Running[9] = Vr; Run(1); Assert.Equal(5, _procs.Killed.Count); Assert.InRange(Limit().UsedSeconds, 55, 61);
+    }
+
+    [Fact] public void A_limit_never_opens_anything()
+    {
+        Send(new { op = "setLimit", game = "G", minutes = 600 }); _clock.UtcNow = Z.Utc("2027-03-01 23:00", Z.La); _procs.Running[1] = Game; _limits.Tick(); _engine.Enforce(); Assert.Equal([Game], _procs.Killed); Assert.Contains(_game, _denier.Denied);
+        Assert.False(Send(new { op = "setLimit", site = "https://book.qidian.com/x", minutes = 60 }).Ok); Assert.False(Send(new { op = "openSite", key = "site|qidian.com|" }).Ok); Assert.Single(Now.Limits!); Assert.Empty(_limits.ClosedSites);
+        Send(new { op = "setLimit", site = "example.com", minutes = 60 }); Send(new { op = "addSite", site = "example.com" }); Assert.False(Send(new { op = "openSite", key = "site|example.com|" }).Ok);
+    }
+
+    [Fact] public void Neither_sleep_nor_lost_time_nor_a_moved_time_zone_gives_or_takes_a_day()
+    {
+        _procs.Running[1] = Vr; Send(new { op = "setLimit", game = "VRChat", minutes = 10 }); Run(2); _mono.Advance(TimeSpan.FromHours(8)); _limits.Tick(); Assert.InRange(Limit().UsedSeconds, 115, 126);
+        _clock.UtcNow = null; Run(9); Assert.Equal([Vr], _procs.Killed); _clock.UtcNow = Z.Utc("2027-03-01 21:30", Z.La); _limits.Tick(); Assert.Equal(0, Limit().LeftSeconds);
+        _zone.Current = Z.Get(Z.Cn); _procs.Running[2] = Vr; Run(11); Assert.Equal(2, _procs.Killed.Count); // already 2 March in China
+        _zone.Current = Z.Get(Z.La); _procs.Running[3] = Vr; _limits.Tick(); Assert.Equal(3, _procs.Killed.Count); _clock.UtcNow = Z.Utc("2027-03-02 12:00", Z.La); _procs.Running[4] = Vr; _limits.Tick(); Assert.Equal(4, _procs.Killed.Count);
+        _clock.UtcNow = Z.Utc("2027-03-03 00:01", Z.La); _procs.Running[5] = Vr; _limits.Tick(); Assert.Equal(4, _procs.Killed.Count);
+    }
+
+    [Fact] public void Less_time_counts_at_once_and_more_waits_six_hours()
+    {
+        var t = _clock.UtcNow!.Value; Send(new { op = "setLimit", game = "VRChat", minutes = 60 }); var key = Limit().Limit.Key;
+        Send(new { op = "setLimit", game = "vrchat", minutes = 30 }); Assert.Equal(30, Limit().Limit.Minutes); // the same game, not a second limit
+        foreach (int more in new[] { 90, 0 })
+        {
+            Assert.True(Send(new { op = "setLimit", key, minutes = more }).Ok); Assert.Equal((30, more), (Limit().Limit.Minutes, Limit().NewMinutes));
+        }
+        Send(new { op = "setLimit", key, minutes = 30 }); Assert.Null(Limit().NewMinutes); Send(new { op = "setLimit", key, minutes = 90 }); (_store, _engine, _handler) = Build();
+        _clock.UtcNow = t.AddHours(6).AddSeconds(-1); _limits.Tick(); Assert.Equal(30, Limit().Limit.Minutes); _clock.UtcNow = t.AddHours(6); _limits.Tick(); Assert.Equal(90, Limit().Limit.Minutes); Assert.Null(Limit().NewMinutes);
+        Send(new { op = "setLimit", key, minutes = 0 }); _clock.UtcNow = null; Assert.False(Send(new { op = "setLimit", key, minutes = 1000 }).Ok); _limits.Tick(); Assert.Single(Now.Limits!);
+        _clock.UtcNow = t.AddHours(12); _limits.Tick(); Assert.Empty(Now.Limits!); (_store, _engine, _handler) = Build(); Assert.Empty(Now.Limits!);
+    }
+
+    [Fact] public void A_limited_site_opens_only_while_its_time_runs()
+    {
+        int told = _siteChanges; Assert.True(Send(new { op = "setLimit", site = "https://www.example.com/a", minutes = 10 }).Ok); Assert.Equal(["example.com"], _limits.ClosedSites); Assert.True(_siteChanges > told); var key = Limit().Limit.Key;
+        Run(3); Assert.Equal(0, Limit().UsedSeconds); Assert.True(Send(new { op = "openSite", key }).Ok); Assert.Empty(_limits.ClosedSites); Run(4); Assert.InRange(Limit().UsedSeconds, 235, 241);
+        Send(new { op = "closeSite", key }); Assert.Equal(["example.com"], _limits.ClosedSites); Run(3); Assert.InRange(Limit().UsedSeconds, 235, 241);
+        Send(new { op = "openSite", key }); (_store, _engine, _handler) = Build(); Assert.Equal(["example.com"], _limits.ClosedSites); // blocked again after a restart
+        Send(new { op = "openSite", key }); told = _siteChanges; Run(6.2); Assert.Equal(["example.com"], _limits.ClosedSites); Assert.True(_siteChanges > told); Assert.False(Send(new { op = "openSite", key }).Ok);
+        _clock.UtcNow = Z.Utc("2027-03-02 08:00", Z.La); Assert.True(Send(new { op = "openSite", key }).Ok);
+    }
+
+    [Fact] public void A_limited_program_is_recognised_by_name_and_product_and_bad_limits_are_refused()
+    {
+        var dummy = Path.Combine(_d.Path, "app.exe"); File.Copy(Path.Combine(AppContext.BaseDirectory, "dummy.exe"), dummy); var other = _d.File(@"other\app.exe");
+        Assert.True(Send(new { op = "setLimit", path = dummy, minutes = 1 }).Ok); Assert.Equal("GameLock Test Dummy", Limit().Limit.Name);
+        _procs.Running[1] = dummy; _procs.Running[2] = other; Run(1.2); Assert.Equal([dummy], _procs.Killed);
+        object[] bad = [new { op = "setLimit" }, new { op = "setLimit", minutes = 5 }, new { op = "setLimit", game = "..", minutes = 5 }, new { op = "setLimit", game = @"a\b", minutes = 5 }, new { op = "setLimit", game = "New" }, new { op = "setLimit", game = "New", minutes = -1 }, new { op = "setLimit", game = "New", minutes = 1440 },
+            new { op = "setLimit", key = "nothing", minutes = 5 }, new { op = "setLimit", key = Limit().Limit.Key, minutes = -5 }, new { op = "setLimit", site = "www.microsoft.com", minutes = 5 }, new { op = "setLimit", site = "x", minutes = 5 }, new { op = "setLimit", path = @"C:\Windows\explorer.exe", minutes = 5 }, new { op = "openSite" }, new { op = "openSite", key = Limit().Limit.Key }];
+        foreach (var b in bad) Assert.False(Send(b).Ok, b.ToString()); Assert.Equal(1, Assert.Single(Now.Limits!).Limit.Minutes);
+    }
 
     [Fact] public void Uninstall_needs_all_answers_and_a_valid_code_and_then_six_hours()
     {

@@ -28,6 +28,12 @@ public interface IStateStore : IJournalStore
     void SavePendingHours(PendingHours? p);
     IReadOnlyList<GraceDay> Grace { get; }
     void AddGrace(GraceDay g);
+    IReadOnlyList<DailyLimit> Limits { get; }
+    void SaveLimits(IReadOnlyList<DailyLimit> l);
+    IReadOnlyList<PendingLimit> LoadPendingLimits();
+    void SavePendingLimits(IReadOnlyList<PendingLimit> p);
+    DailyUsage LoadUsage();
+    void SaveUsage(DailyUsage u);
 }
 
 public sealed class FileStateStore : IStateStore
@@ -44,6 +50,8 @@ public sealed class FileStateStore : IStateStore
     public bool Damaged { get; private set; }
     public UserRules Rules { get; private set; }
     List<GraceDay> _grace;
+    List<DailyLimit> _limits;
+    List<PendingLimit> _pendingLimits;
     public IReadOnlyList<GraceDay> Grace => _grace;
     public static bool HasRules(string dir) => File.Exists(Path.Combine(dir, "rules.json"));
     public IReadOnlyList<OwnerLock> Locks => _locks;
@@ -60,6 +68,8 @@ public sealed class FileStateStore : IStateStore
         _marks = Load<List<ProgramMark>>("marks.json", vital: true) ?? [];
         _sites = Load<List<string>>("sites.json", vital: true) ?? [];
         _grace = Load<List<GraceDay>>("grace.json", vital: true) ?? [];
+        _limits = Load<List<DailyLimit>>("limits.json", vital: true) ?? [];
+        _pendingLimits = Load<List<PendingLimit>>("limit-changes.json", vital: false) ?? [];
         _paths = Load<List<string>>("marked-paths.json", vital: false) ?? [];
     }
 
@@ -142,6 +152,23 @@ public sealed class FileStateStore : IStateStore
         }
     }
     public void AddGrace(GraceDay g) { lock (_gate) { var n = new List<GraceDay>(_grace.TakeLast(99)) { g }; Save("grace.json", n); _grace = n; } }
+    public IReadOnlyList<DailyLimit> Limits => _limits;
+    public void SaveLimits(IReadOnlyList<DailyLimit> l)
+    {
+        lock (_gate) { List<DailyLimit> n = [.. l]; Save("limits.json", n); File.Delete(Path.Combine(_dir, "limits.json.bak")); _limits = n; } // the backup would hold the old, possibly looser limits
+    }
+    public IReadOnlyList<PendingLimit> LoadPendingLimits() => _pendingLimits;
+    public void SavePendingLimits(IReadOnlyList<PendingLimit> p)
+    {
+        lock (_gate)
+        {
+            if (p.Count == 0 && _pendingLimits.Count == 0) return;
+            List<PendingLimit> n = [.. p]; if (n.Count > 0) { Save("limit-changes.json", n); File.Delete(Path.Combine(_dir, "limit-changes.json.bak")); } else Drop("limit-changes.json");
+            _pendingLimits = n;
+        }
+    }
+    public DailyUsage LoadUsage() => Load<DailyUsage>("usage.json", vital: false) is { Seconds: not null } u ? u : new(null, []);
+    public void SaveUsage(DailyUsage u) { lock (_gate) Save("usage.json", u); }
     public IReadOnlyList<JournalEntry> LoadJournal() => Load<List<JournalEntry>>("denied-files.json", vital: false) ?? [];
     public void SaveJournal(IReadOnlyList<JournalEntry> e) { lock (_gate) Save("denied-files.json", e); }
 

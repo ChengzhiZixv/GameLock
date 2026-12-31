@@ -71,6 +71,10 @@ public static class Allowed
     // Steam's shared runtime installers: an update of an allowed game may need them.
     public const string Shared = "Steamworks Shared";
 
+    /// <summary>Whether the program belongs to the game in this folder below steamapps\common.</summary>
+    public static bool InGame(string path, string game) =>
+        path.IndexOf(Common, StringComparison.OrdinalIgnoreCase) is >= 0 and var i && path[(i + Common.Length)..].StartsWith(game + "\\", StringComparison.OrdinalIgnoreCase);
+
     public static bool Is(string path, IEnumerable<string> games)
     {
         int i = path.IndexOf(Common, StringComparison.OrdinalIgnoreCase);

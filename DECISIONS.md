@@ -19,6 +19,17 @@
 - The program cannot tell whether an AI or the user fetched the code. The wait is what holds.
 - The earlier rule, a code only after moving to another time zone, is gone, and with it the network location lookup.
 
+## Daily limits
+
+- Asked for by the user for single games, programs and websites that are needed every day but easy to overuse. Set one at a time in a box of its own; games get no limit by default.
+- A limit only takes time away. It never opens anything the hours, a lock or an all-day block keeps closed, and an exception day does not lift it.
+- Running time counts, also in the background: the service runs outside the desktop and cannot see which window is in front.
+- The service cannot see what a browser shows either. A limited website is therefore blocked until the user presses Start; then the time runs until Stop, the limit or a restart of the service.
+- A new limit or fewer minutes count at once. More minutes or no limit wait 6 hours, like looser hours.
+- The day changes at local midnight in trusted time, and only forwards, so moving the time zone back and forth does not give a day twice. Time asleep is not counted.
+- Used-up games and programs are closed by a check twice a second and by process-start events. No permission entries: those belong to the main lock, and two owners of the same entry could remove each other's.
+- Limits are removed when Game Lock is uninstalled, since both take 6 hours.
+
 ## Blocking
 
 - **Steam stays open**, because allowed games start through it. Every other program under `steamapps\common` is blocked.

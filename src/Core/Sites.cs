@@ -70,7 +70,7 @@ public sealed class SiteBlocker(RegistryKey root, string policies, string hostsF
     {
         lock (_gate)
         {
-            var j = load(); bool added = false;
+            var j = load(); bool added = Withdraw(j, domains);
             foreach (var (list, pattern) in Lists)
             {
                 var key = policies + "\\" + list;
@@ -109,16 +109,33 @@ public sealed class SiteBlocker(RegistryKey root, string policies, string hostsF
         }
     }
 
+    /// <summary>Takes back our own values for sites no longer listed, which happens when a limited site is opened for its time.</summary>
+    bool Withdraw(SiteJournal j, IReadOnlyList<string> domains)
+    {
+        var wanted = Lists.SelectMany(l => domains.Select(d => (policies + "\\" + l.Key, l.Pattern(d)))).ToHashSet();
+        var old = j.Values.Where(v => !wanted.Contains((v.Key, v.Data))).ToList();
+        if (old.Count == 0) return false;
+        Delete(old);
+        j.Values.RemoveAll(old.Contains);
+        save(j);
+        return true;
+    }
+
+    void Delete(IEnumerable<PolicyValue> values)
+    {
+        foreach (var v in values)
+        {
+            using var k = root.OpenSubKey(v.Key, true);
+            if (k?.GetValue(v.Name) as string == v.Data) k!.DeleteValue(v.Name, false);
+        }
+    }
+
     public bool RemoveAll()
     {
         lock (_gate)
         {
             var j = load();
-            foreach (var v in j.Values)
-            {
-                using var k = root.OpenSubKey(v.Key, true);
-                if (k?.GetValue(v.Name) as string == v.Data) k!.DeleteValue(v.Name, false);
-            }
+            Delete(j.Values);
             foreach (var c in j.CreatedKeys.OrderByDescending(c => c.Length))
             {
                 bool empty;

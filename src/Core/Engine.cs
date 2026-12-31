@@ -1,6 +1,7 @@
 namespace GameLock.Core;
 
-public sealed record BlockEvent(long Seq, string Program, DateTime? Utc);
+/// <param name="Daily">Closed because the day's time is used up, not because everything is locked.</param>
+public sealed record BlockEvent(long Seq, string Program, DateTime? Utc, bool Daily = false);
 public sealed record EngineState(bool Locked, DateTime? Utc, TimeZoneInfo Zone, DateTime? NextChangeUtc);
 
 /// <summary>Decides the state and enforces it. Contains no way to switch enforcement off.</summary>
@@ -120,7 +121,8 @@ public sealed class Engine(
         Announce(path);
     }
 
-    void Announce(string path)
+    /// <summary>Lets the window tell the user what was closed.</summary>
+    public void Announce(string path, bool daily = false)
     {
         var name = ExeInfoReader.Read(path).ProductName is { Length: > 0 } p ? p : Path.GetFileNameWithoutExtension(path);
         lock (_events)
@@ -128,7 +130,7 @@ public sealed class Engine(
             var now = mono.Elapsed;
             if (_lastNotified.TryGetValue(name, out var last) && now - last < TimeSpan.FromSeconds(10)) return;
             _lastNotified[name] = now;
-            _recent.AddLast(new BlockEvent(++_seq, name, clock.UtcNow));
+            _recent.AddLast(new BlockEvent(++_seq, name, clock.UtcNow, daily));
             while (_recent.Count > 20) _recent.RemoveFirst();
         }
     }

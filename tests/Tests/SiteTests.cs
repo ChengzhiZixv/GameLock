@@ -31,6 +31,13 @@ public class SiteTests : IDisposable
         b.Apply(["qidian.com"]); Assert.Equal(1, told); b.Apply(["qidian.com", "example.com"]); Assert.Equal(2, told); b.RemoveAll(); Assert.Equal(3, told); Assert.Empty(seen);
     }
 
+    [Fact] public void A_limited_site_can_be_opened_and_blocked_again_without_touching_the_others()
+    {
+        using (var k = _root.CreateSubKey(@"Policies\" + Chrome)) k.SetValue("1", "other.com"); File.WriteAllText(_hosts, "127.0.0.1 localhost"); var s = Store(); int told = 0; var b = new SiteBlocker(_root, "Policies", _hosts, s.LoadSiteJournal, s.SaveSiteJournal, () => told++);
+        b.Apply(["qidian.com", "example.com"]); b.Apply(["qidian.com"]); Assert.Equal(2, told); Assert.Equal(["other.com", "qidian.com"], Values(Chrome)); Assert.Equal(["qidian.com"], Values(Edge)); Assert.DoesNotContain("example.com", File.ReadAllText(_hosts));
+        b.Apply(["qidian.com", "example.com"]); Assert.Equal(["example.com", "other.com", "qidian.com"], Values(Chrome)); Assert.Contains("0.0.0.0 example.com", File.ReadAllText(_hosts)); b.RemoveAll(); Assert.Equal(["other.com"], Values(Chrome)); Assert.Equal("127.0.0.1 localhost", File.ReadAllText(_hosts));
+    }
+
     [Fact] public void Existing_policies_are_kept()
     {
         using (var k = _root.CreateSubKey(@"Policies\" + Chrome)) { k.SetValue("1", "other.com"); k.SetValue("2", "qidian.com"); } using (var k = _root.CreateSubKey(@"Policies\Google\Chrome")) k.SetValue("HomepageLocation", "x");

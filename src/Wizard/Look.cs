@@ -107,7 +107,7 @@ public static class Parts
     public static TableLayoutPanel Stack(params Control[] rows) => Filled(null, rows);
     public static TableLayoutPanel Filled(Control? fills, params Control[] rows)
     {
-        var g = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1 };
+        var g = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1 }; g.ColumnStyles.Add(new(SizeType.Percent, 100)); // never wider than the window
         // Each row names its place: otherwise a hidden row would move all rows below it up into the wrong heights.
         for (int i = 0; i < rows.Length; i++) { g.RowStyles.Add(rows[i] == fills ? new(SizeType.Percent, 100) : new(SizeType.AutoSize)); g.Controls.Add(rows[i], 0, i); }
         if (fills is null) { g.RowStyles.Add(new(SizeType.Percent, 100)); g.Controls.Add(new Panel(), 0, rows.Length); }

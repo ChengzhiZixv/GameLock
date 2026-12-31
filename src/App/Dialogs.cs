@@ -63,3 +63,75 @@ sealed class QuestionDialog : SmallDialog
         ActiveControl = Ok.Enabled ? Ok : null; // so Enter never lands on Cancel
     }
 }
+
+/// <summary>Chooses one game, program or website and its minutes a day, or changes the minutes of one that is limited already.</summary>
+sealed class LimitDialog : SmallDialog
+{
+    readonly ComboBox _what = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420, Margin = new(0, 0, 0, 10) };
+    readonly TextBox _site = new() { Width = 420, Margin = new(0, 0, 0, 10), Visible = false, PlaceholderText = T("粘贴网址") };
+    readonly Label _program = new() { AutoSize = true, MaximumSize = new(420, 0), ForeColor = Look.Muted, Margin = new(0, 0, 0, 10), Visible = false };
+    readonly NumericUpDown _minutes = new() { Minimum = 1, Maximum = DailyLimit.Most, Increment = 5, Value = 60, Width = 90, Margin = new(0, 0, 8, 0) };
+    readonly IReadOnlyList<FoundGame> _games;
+    readonly LimitView? _now;
+    string? _path;
+
+    public Request? Result { get; private set; }
+    /// <summary>What is limited, in words for the last question.</summary>
+    public string Subject { get; private set; } = "";
+    public int Minutes => (int)_minutes.Value;
+
+    public LimitDialog(IReadOnlyList<FoundGame> games, LimitView? now = null) : base(now is null ? T("给一个游戏或网站限时") : T("修改每天的时长"), 480, 250)
+    {
+        (_games, _now) = (games, now);
+        var rows = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        static Label Word(string t) => new() { Text = t, AutoSize = true, Margin = new(0, 3, 8, 4) };
+        var time = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new(0) }; time.Controls.AddRange([Word(T("每天最多")), _minutes, Word(T("分钟"))]);
+        if (now is null)
+        {
+            _what.Items.AddRange([.. games.Select(g => g.Name), T("网站…"), T("其他程序…")]); _what.SelectedIndex = 0;
+            _what.SelectedIndexChanged += (_, _) => Chosen(); rows.Controls.AddRange([Word(T("限制哪一个？")), _what, _site, _program]); Chosen();
+        }
+        else
+        {
+            _minutes.Value = now.Limit.Minutes; rows.Controls.Add(new Label { Text = now.Limit.Name, AutoSize = true, Font = Look.Text(12, true), Margin = new(0, 0, 0, 12) });
+            var free = new RoundButton { Text = T("不再限时") }; free.Click += (_, _) => { Subject = now.Limit.Name; Result = new("setLimit", Key: now.Limit.Key); DialogResult = DialogResult.OK; }; Bar.Controls.Add(free);
+        }
+        rows.Controls.Add(time);
+        if (now is not null) rows.Controls.Add(new Label { Text = T("改少立即生效，改多或不再限时要等 6 小时。"), AutoSize = true, ForeColor = Look.Muted, Margin = new(0, 14, 0, 0) });
+        Body.Controls.Add(rows); Ok.DialogResult = DialogResult.None; Ok.Click += (_, _) => Accept();
+    }
+
+    bool IsSite => _what.SelectedIndex == _games.Count;
+    bool IsProgram => _what.SelectedIndex == _games.Count + 1;
+
+    void Chosen()
+    {
+        _site.Visible = IsSite; _program.Visible = IsProgram; _path = null;
+        if (IsSite && IsHandleCreated) _site.Focus();
+        if (IsProgram) Pick();
+    }
+
+    void Pick()
+    {
+        using var f = new OpenFileDialog { Title = T("选择要限时的程序"), Filter = T("程序 (*.exe)|*.exe"), DereferenceLinks = true };
+        if (IsHandleCreated && f.ShowDialog(this) == DialogResult.OK) _path = f.FileName;
+        _program.Text = _path ?? T("还没有选择程序");
+    }
+
+    void Accept()
+    {
+        if (_now is not null) (Subject, Result) = (_now.Limit.Name, new("setLimit", Key: _now.Limit.Key, Minutes: Minutes));
+        else if (IsSite)
+        {
+            if (Sites.Normalize(_site.Text) is not { } d) { MessageBox.Show(this, T("网址不正确，请输入类似 example.com 的网址。"), "Game Lock"); return; }
+            d = Sites.Whole(d); (Subject, Result) = (d, new("setLimit", Site: d, Minutes: Minutes));
+        }
+        else if (IsProgram)
+        {
+            if (_path is null) { Pick(); return; }
+            (Subject, Result) = (Path.GetFileName(_path), new("setLimit", Path: _path, Minutes: Minutes));
+        }
+        else { var g = _games[_what.SelectedIndex]; (Subject, Result) = (g.Name, new("setLimit", Game: g.Folder, Minutes: Minutes)); }
+        DialogResult = DialogResult.OK;
+    }
+}

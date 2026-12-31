@@ -10,7 +10,8 @@ public static class Install
     public static string ProgramDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GameLock");
     public static string StateDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GameLock");
     public static string KeyFile => Path.Combine(StateDir, "key.bin");
-    public static readonly string[] ChosenOnce = ["key.bin", "uninstall.json", "uninstall.json.bak", "attempts.json", "attempts.json.bak", "rules.json", "rules.json.bak", "hours-change.json", "hours-change.json.bak", "installed-games.json", "installed-games.json.bak"];
+    public static readonly string[] ChosenOnce = ["key.bin", "uninstall.json", "uninstall.json.bak", "attempts.json", "attempts.json.bak", "rules.json", "rules.json.bak", "hours-change.json", "hours-change.json.bak", "installed-games.json", "installed-games.json.bak",
+        "limits.json", "limits.json.bak", "limit-changes.json", "limit-changes.json.bak", "usage.json", "usage.json.bak"];
     public static string Shortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "Game Lock.lnk");
     public static string SkillDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "skills", "game-lock-key");
     public static readonly string[] SkillFiles = ["SKILL.md", "GameLock.KeyHelper.exe", "key.dat"];

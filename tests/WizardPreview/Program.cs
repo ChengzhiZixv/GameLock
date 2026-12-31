@@ -20,6 +20,7 @@ static class P
             var table = Get<Panel>(m, "_body").Controls.OfType<TableLayoutPanel>().Single(); var rows = table.Controls.Cast<Control>().Where(c => c.Visible).OrderBy(c => c.Top).ToList();
             for (int i = 0; i < rows.Count; i++)
             {
+                if (rows[i].Right > table.ClientSize.Width || rows[i].Controls.OfType<Control>().Any(c => c.Visible && c.Right > rows[i].Width)) wrong.Add($"page {page}: {rows[i].GetType().Name} is too wide");
                 if (rows[i].Bottom > table.ClientSize.Height) wrong.Add($"page {page}: {rows[i].GetType().Name} is cut off");
                 if (i > 0 && rows[i].Top < rows[i - 1].Bottom) wrong.Add($"page {page}: {rows[i].GetType().Name} overlaps");
             }
@@ -30,7 +31,7 @@ static class P
 
     [STAThread] static int Main(string[] a)
     {
-        Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); Console.OutputEncoding = System.Text.Encoding.UTF8;
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); Console.OutputEncoding = System.Text.Encoding.UTF8;
         var games = Detector.SteamGames(SteamLocator.Roots(SteamLocator.InstallPath())); foreach (var g in games) Console.WriteLine($"GAME {g.Name} [{g.Folder}]");
         if (a.Length == 0) { using var f = new WizardForm(games, DateTime.Today, false, Pretend); f.ShowDialog(); return 0; }
         foreach (var (code, _) in L.All)
@@ -63,14 +64,18 @@ static class P
             During(m, () =>
             {
                 Get<System.Windows.Forms.Timer>(m, "_timer").Stop(); var t = DateTime.UtcNow; for (var end = DateTime.UtcNow.AddSeconds(3); DateTime.UtcNow < end; Thread.Sleep(50)) Application.DoEvents(); // let the failed connection finish
-                m.GetType().GetMethod("Render", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(m, [new Status(true, true, t, t, "", t.AddHours(3), t.AddHours(3), false, false, 9, [], [], ["qidian.com"], rules, [], new(t.AddHours(5), TimeSpan.FromHours(6)), t.AddHours(5), false, new(rules.Hours with { Slots = [rules.Hours.Slots[0]] }, t.AddHours(6)), t.AddHours(6), 2)]);
+                List<LimitView> limits = [new(new(LimitKind.Game, "VRChat", "", 90), 47 * 60, true), new(new(LimitKind.Site, "bilibili.com", "", 30), 12 * 60, false, 60, DateTime.Now.AddHours(5)), new(new(LimitKind.Program, "a.exe", "Some Program With a Rather Long Name", 20), 1200, false)];
+                m.GetType().GetMethod("Render", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(m, [new Status(true, true, t, t, "", t.AddHours(3), t.AddHours(3), false, false, 9, [], [], ["qidian.com"], rules, [], new(t.AddHours(5), TimeSpan.FromHours(6)), t.AddHours(5), false, new(rules.Hours with { Slots = [rules.Hours.Slots[0]] }, t.AddHours(6)), t.AddHours(6), 2, limits)]);
                 for (int i = 0; i < 5; i++) { All<NavItem>(m).ElementAt(i).Checked = true; Shot(m, N("7" + "abcde"[i])); }
                 Check(m, "waiting");
                 // The everyday state: nothing waiting and no removal. Rendered while another page is open, like the timer does.
                 All<NavItem>(m).ElementAt(1).Checked = true;
-                m.GetType().GetMethod("Render", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(m, [new Status(true, true, t, t, "", t.AddHours(3), t.AddHours(3), false, false, 9, [], [], ["qidian.com"], rules, [], GraceLeft: 3)]);
+                m.GetType().GetMethod("Render", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(m, [new Status(true, true, t, t, "", t.AddHours(3), t.AddHours(3), false, false, 9, [], [], ["qidian.com"], rules, [], GraceLeft: 3, Limits: limits)]);
                 for (int i = 0; i < 5; i++) { All<NavItem>(m).ElementAt(i).Checked = true; Shot(m, N("8" + "abcde"[i])); }
                 Check(m, "everyday");
+                m.GetType().GetMethod("Render", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(m, [new Status(false, true, t, t, "", t.AddHours(3), t.AddHours(3), false, false, 0, [], [], ["qidian.com"], rules, [], GraceLeft: 3)]);
+                All<NavItem>(m).ElementAt(3).Checked = true; Shot(m, N("8g")); Check(m, "no limits"); m.Size = m.MinimumSize; Check(m, "smallest window"); All<NavItem>(m).ElementAt(3).Checked = true; Shot(m, N("8h")); m.ClientSize = new(880, 640);
+                foreach (var (d, n) in new[] { (new LimitDialog(games), "9a"), (new LimitDialog([], limits[1]), "9b"), (new LimitDialog([]), "9c") }) using (d) During(d, () => Shot(d, N(n)));
                 All<NavItem>(m).ElementAt(2).Checked = true; var plus = All<Button>(m).First(b => b.Text.StartsWith('+')); var save = Get<Button>(m, "_save");
                 Console.WriteLine($"save OK before: {!save.Enabled}"); plus.PerformClick(); plus.PerformClick(); Application.DoEvents();
                 Console.WriteLine($"added OK {Get<SlotEditor>(m, "_slots").Slots.Count == rules.Hours.Slots.Count + 2 && save.Enabled}"); Shot(m, N("8f")); Check(m, "after opening again");

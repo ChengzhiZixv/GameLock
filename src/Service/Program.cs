@@ -28,6 +28,7 @@ sealed class LockService : ServiceBase
     UninstallTimer _timer = null!;
     SiteBlocker _sites = null!;
     InstallGuard _installs = null!;
+    DailyLimits _limits = null!;
     readonly AutoResetEvent _sitesChanged = new(true);
     ManagementEventWatcher? _starts;
     readonly List<FileSystemWatcher> _watchers = [];
@@ -51,7 +52,9 @@ sealed class LockService : ServiceBase
         var codes = new CodeGate(LoadKey(), _clock, store.LoadAttempts, store.SaveAttempts);
         _timer = new UninstallTimer(_clock, store.LoadUninstall, store.SaveUninstall);
         var loosening = new Loosening(store, _clock, new WindowsTimeZoneSource());
-        _requests = new RequestHandler(_engine, store, _clock, codes, ExeInfoReader.Read, Paths.WindowsDir, Install.ProgramDir, _timer, loosening, () => _sitesChanged.Set());
+        _limits = new DailyLimits(store, _clock, new WindowsTimeZoneSource(), new SystemMonotonicClock(), new WindowsProcesses(), ExeInfoReader.Read,
+            (path, i) => Protected.Is(path, i, Paths.WindowsDir, Install.ProgramDir), path => { Log("daily time used up, closed " + path); _engine.Announce(path, daily: true); }, () => _sitesChanged.Set());
+        _requests = new RequestHandler(_engine, store, _clock, codes, ExeInfoReader.Read, Paths.WindowsDir, Install.ProgramDir, _timer, loosening, _limits, () => _sitesChanged.Set());
         _sites = new SiteBlocker(Registry.LocalMachine, @"SOFTWARE\Policies", Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts"), store.LoadSiteJournal, store.SaveSiteJournal, BrowserPolicies.Reload);
         _installs = new InstallGuard(store.Rules.AllowedGames, store.Journal("denied-new-folders.json"), store.Journal("denied-leftovers.json"), store.LoadAllowedGames, store.SaveAllowedGames);
         if (store.Damaged) Log("stored locks are damaged; staying locked");
@@ -61,7 +64,8 @@ sealed class LockService : ServiceBase
         Loop("rescan", TimeSpan.FromSeconds(3), _engine.Rescan);
         Loop("watch", TimeSpan.FromMinutes(1), () => WatchFolders(policy.ScanRoots()));
         if (store.Rules.ForbidInstalls) Loop("installs", TimeSpan.FromSeconds(5), () => _installs.Apply(policy.ScanRoots(), SteamLocator.InstallPath() is { } s ? Path.Combine(s, "steamapps", "common") : null));
-        Loop("sites", TimeSpan.Zero, () => { WaitHandle.WaitAny([_sitesChanged, _stop.Token.WaitHandle], TimeSpan.FromMinutes(1)); if (!_stop.IsCancellationRequested) _sites.Apply(store.BlockedSites); });
+        Loop("sites", TimeSpan.Zero, () => { WaitHandle.WaitAny([_sitesChanged, _stop.Token.WaitHandle], TimeSpan.FromMinutes(1)); if (!_stop.IsCancellationRequested) _sites.Apply([.. store.BlockedSites.Union(_limits.ClosedSites)]); });
+        Loop("limits", DailyLimits.Every, _limits.Tick);
         Loop("hours", TimeSpan.FromSeconds(1), () => { if (loosening.ApplyDueHours()) Log("new hours in force"); });
         Loop("removal", TimeSpan.FromSeconds(1), CheckRemoval);
         for (int i = 0; i < 4; i++) Loop("pipe", TimeSpan.Zero, ServePipe);
@@ -104,7 +108,7 @@ sealed class LockService : ServiceBase
             _starts = new ManagementEventWatcher("SELECT ProcessID FROM Win32_ProcessStartTrace");
             _starts.EventArrived += (_, e) =>
             {
-                try { _engine.OnProcessStarted(Convert.ToInt32(e.NewEvent["ProcessID"])); }
+                try { int pid = Convert.ToInt32(e.NewEvent["ProcessID"]); _engine.OnProcessStarted(pid); _limits.OnProcessStarted(pid); }
                 catch (Exception x) { Log("process event: " + x.Message); }
             };
             _starts.Start();

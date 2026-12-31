@@ -11,7 +11,8 @@ public static class Wire
     { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 }
 
-public sealed record Request(string? Op, bool Permanent = false, DateTime? Start = null, DateTime? End = null, string? Path = null, string? Code = null, string? Site = null, int[]? Answers = null, List<Slot>? Slots = null);
+public sealed record Request(string? Op, bool Permanent = false, DateTime? Start = null, DateTime? End = null, string? Path = null, string? Code = null, string? Site = null, int[]? Answers = null, List<Slot>? Slots = null,
+    string? Game = null, string? Key = null, int Minutes = 0);
 
 public sealed record LockView(bool Permanent, DateTime Start, DateTime End);
 public sealed record MarkView(string FileName, string ProductName);
@@ -19,7 +20,7 @@ public sealed record Status(
     bool Locked, bool Synced, DateTime? Utc, DateTime? Local, string ZoneId, DateTime? NextChangeUtc, DateTime? NextChangeLocal,
     bool Permanent, bool Damaged, int DeniedFiles, IReadOnlyList<LockView> Locks, IReadOnlyList<MarkView> Marks, IReadOnlyList<string> Sites, UserRules Rules, IReadOnlyList<BlockEvent> Blocks,
     PendingUninstall? Removal = null, DateTime? RemovalLocal = null, bool Removing = false,
-    PendingHours? NewHours = null, DateTime? NewHoursLocal = null, int GraceLeft = 0);
+    PendingHours? NewHours = null, DateTime? NewHoursLocal = null, int GraceLeft = 0, IReadOnlyList<LimitView>? Limits = null);
 
 /// <param name="Message">Chinese text, which is also the key for translation. The window translates it.</param>
 public sealed record Reply(bool Ok, string? Message = null, Status? Status = null, string[]? Args = null)
@@ -31,7 +32,7 @@ public sealed record Reply(bool Ok, string? Message = null, Status? Status = nul
 /// Looser hours and removal are only accepted with a wait; exception days are limited to three a month.</summary>
 public sealed class RequestHandler(
     Engine engine, IStateStore store, ITrustedClock clock, CodeGate codes,
-    Func<string, ExeInfo> info, string windowsDir, string installDir, UninstallTimer timer, Loosening loosening, Action sitesChanged)
+    Func<string, ExeInfo> info, string windowsDir, string installDir, UninstallTimer timer, Loosening loosening, DailyLimits limits, Action sitesChanged)
 {
     const string NoTime = "尚未取得可信的网络时间，请联网后再试";
     const int MaxLocks = 2000, MaxMarks = 2000;
@@ -51,6 +52,9 @@ public sealed class RequestHandler(
             "setHours" => SetHours(r),
             "cancelHours" => loosening.CancelHours() ? new(true, "已撤回，开放时段不变") : new(false, "没有等待生效的新时段"),
             "grace" => Grace(),
+            "setLimit" => SetLimit(r),
+            "openSite" => limits.OpenSite(r.Key ?? "") is { } no ? new(false, no) : new(true, "开始计时了。打开或刷新网页就能看，不看了记得点“停”。"),
+            "closeSite" => CloseSite(r),
             "pauseUninstall" => timer.Pause() ? new(true, "已暂停卸载") : new(false, "现在不能暂停：没有正在进行的倒计时，或者没有网络时间"),
             "resumeUninstall" => timer.Resume() ? new(true, "继续倒计时") : new(false, "现在不能继续：没有暂停的卸载，或者没有网络时间"),
             "cancelUninstall" => timer.Cancel() ? new(true, "已撤回卸载申请") : new(false, "没有可以撤回的卸载申请"),
@@ -67,7 +71,7 @@ public sealed class RequestHandler(
             locks.Any(l => l.Permanent), store.Damaged, engine.DeniedFiles,
             [.. locks.Select(l => new LockView(l.Permanent, l.LocalStart, l.LocalEnd)).TakeLast(50)],
             [.. store.Marks.Select(m => new MarkView(m.FileName, m.ProductName)).TakeLast(50)], store.BlockedSites, store.Rules, engine.RecentBlocks,
-            removal, Loc(removal?.DueUtc), timer.IsDue, hours, Loc(hours?.DueUtc), loosening.GraceLeft);
+            removal, Loc(removal?.DueUtc), timer.IsDue, hours, Loc(hours?.DueUtc), loosening.GraceLeft, limits.Views());
     }
 
     Reply AddLock(Request r)
@@ -92,18 +96,64 @@ public sealed class RequestHandler(
     {
         if (store.Damaged) return new(false, "标记记录已损坏");
         if (store.Marks.Count >= MaxMarks) return new(false, "标记数量已达上限");
-        string path;
-        try { path = Path.GetFullPath(r.Path ?? ""); }
-        catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return new(false, "文件路径无效"); }
-        if (path.Length < 4 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return new(false, "请选择本机上的 .exe 文件");
-        if (!File.Exists(path)) return new(false, "找不到这个文件");
-        var i = info(path);
-        if (Protected.Is(path, i, windowsDir, installDir)) return new(false, "这个程序受保护，不能标记（系统组件、杀毒软件、浏览器、VS Code、Python、终端、Claude 或 Game Lock）");
+        if (Program(r, out var path, out var i) is { } wrong) return wrong;
         store.AddMark(new(Path.GetFileName(path), i.ProductName, clock.UtcNow), path);
         engine.NotifyFilesChanged();
         engine.Enforce();
         return new(true, "已标记");
     }
+
+    /// <returns>Null when the request names a program on this computer that may be restricted.</returns>
+    Reply? Program(Request r, out string path, out ExeInfo i)
+    {
+        (path, i) = ("", new("", "", ""));
+        try { path = Path.GetFullPath(r.Path ?? ""); }
+        catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return new(false, "文件路径无效"); }
+        if (path.Length < 4 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return new(false, "请选择本机上的 .exe 文件");
+        if (!File.Exists(path)) return new(false, "找不到这个文件");
+        i = info(path);
+        if (Protected.Is(path, i, windowsDir, installDir)) return new(false, "这个程序受保护，不能限制（系统组件、杀毒软件、浏览器、VS Code、Python、终端、Claude 或 Game Lock）");
+        return null;
+    }
+
+    /// <summary>A new daily limit for the named game, program or site, or other minutes for the one with this key.</summary>
+    Reply SetLimit(Request r)
+    {
+        if (store.Damaged) return new(false, "锁定记录已损坏，当前保持全部锁定");
+        LimitResult result;
+        if (r.Key is { } key) result = limits.Change(key, r.Minutes);
+        else
+        {
+            DailyLimit wanted;
+            if (r.Game is { } g)
+            {
+                if (string.IsNullOrWhiteSpace(g) || g.Length > 200 || g.IndexOfAny(['\\', '/']) >= 0 || g is "." or "..") return new(false, "游戏名称无效");
+                wanted = new(LimitKind.Game, g, "", r.Minutes);
+            }
+            else if (r.Site is not null)
+            {
+                if (Sites.Normalize(r.Site) is not { } d) return new(false, "请输入正确的网址，例如 example.com");
+                if (Sites.IsNeeded(d)) return new(false, "这个网站不能封：对时或 Claude 要用到它");
+                if (store.BlockedSites.Any(b => d == b || d.EndsWith("." + b, StringComparison.Ordinal))) return new(false, "{0} 已经全天封掉了", Args: [d]);
+                wanted = new(LimitKind.Site, d, "", r.Minutes);
+            }
+            else if (Program(r, out var path, out var i) is { } wrong) return wrong;
+            else wanted = new(LimitKind.Program, Path.GetFileName(path), i.ProductName, r.Minutes);
+            result = limits.Set(wanted);
+        }
+        return result switch
+        {
+            LimitResult.Applied => new(true, "限时已经生效"),
+            LimitResult.Waiting => new(true, "比现在宽，6 小时后生效。在那之前仍按原来的时长。"),
+            LimitResult.Unchanged => new(true, "每天的时长不变"),
+            LimitResult.TooMany => new(false, "限时数量已达上限"),
+            LimitResult.NoTrustedTime => new(false, NoTime),
+            LimitResult.Unknown => new(false, "找不到这个限时"),
+            _ => new(false, "每天的时长要在 1 到 1439 分钟之间"),
+        };
+    }
+
+    Reply CloseSite(Request r) { limits.CloseSite(r.Key ?? ""); return new(true, "已停止计时，网站重新封上"); }
 
     Reply AddSite(Request r)
     {

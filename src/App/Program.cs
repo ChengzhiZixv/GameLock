@@ -55,6 +55,10 @@ sealed class MainForm : Form
     // Games and websites
     readonly TableLayoutPanel _limits = Table();
     SiteInput _site = null!;
+    readonly TableLayoutPanel _daily = new() { ColumnCount = 3, AutoScroll = true };
+    readonly Dictionary<string, (Label Used, RoundButton? Switch)> _dailyRows = [];
+    readonly Dictionary<string, int> _dailyWarned = [];
+    string _dailyListed = "-";
     // Uninstall
     readonly Label _leaving = Words();
     RoundButton _start = null!, _pause = null!, _resume = null!, _stay = null!;
@@ -62,7 +66,7 @@ sealed class MainForm : Form
     public MainForm(bool startHidden, bool askUninstall, EventWaitHandle show, EventWaitHandle ask)
     {
         (_hidden, _askUninstall, _show, _ask) = (startHidden, askUninstall, show, ask);
-        Text = "Game Lock"; Look.Apply(this); ClientSize = new(880, 640); MinimumSize = new(800, 600); StartPosition = FormStartPosition.CenterScreen;
+        Text = "Game Lock"; Look.Apply(this); ClientSize = new(880, 640); MinimumSize = new(896, 640); StartPosition = FormStartPosition.CenterScreen;
         _pages =
         [
             (new() { Text = T("现在") }, "", NowPage()),
@@ -116,9 +120,74 @@ sealed class MainForm : Form
 
     Control LimitsPage()
     {
-        var box = new RoundBox(_limits); _site = new(Button(T("封网站"), AddSite));
-        return Filled(box, box, new Label { Text = T("再封一个网站"), AutoSize = true, Margin = new(0, 10, 0, 0) }, _site,
-            new Label { Text = T("不是 Steam 的游戏，也可以选它的程序一起锁"), AutoSize = true, Margin = new(0, 8, 0, 4) }, Button(T("选择程序"), AddMark));
+        var box = new RoundBox(_limits) { Dock = DockStyle.Top, Height = 152 }; _site = new(Button(T("封网站"), AddSite));
+        _daily.ColumnStyles.Add(new(SizeType.Percent, 100)); _daily.ColumnStyles.Add(new(SizeType.AutoSize)); _daily.ColumnStyles.Add(new(SizeType.AutoSize));
+        _daily.Padding = new(0, 0, SystemInformation.VerticalScrollBarWidth, 0); // keeps the buttons clear of the scroll bar when there are many
+        var daily = new RoundBox(_daily);
+        return Filled(daily, box, new Label { Text = T("再封一个网站"), AutoSize = true, Margin = new(0, 4, 0, 0) }, _site,
+            Ends(T("不是 Steam 的游戏，也可以选它的程序一起锁"), Button(T("选择程序"), AddMark)),
+            Ends(T("单独限时：每天用够了就关，第二天恢复"), Button("+  " + T("添加限时"), () => EditLimit(null))), daily);
+    }
+
+    /// <summary>Words on the left, a button on the right.</summary>
+    static TableLayoutPanel Ends(string text, RoundButton button)
+    {
+        var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Top, Margin = new(0, 4, 0, 0) }; t.ColumnStyles.Add(new(SizeType.Percent, 100)); t.ColumnStyles.Add(new(SizeType.AutoSize));
+        button.Margin = new(0); t.Controls.Add(new Label { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new(0) }, 0, 0); t.Controls.Add(button, 1, 0);
+        return t;
+    }
+
+    void ShowDaily(IReadOnlyList<LimitView> all)
+    {
+        // Rows are made anew only when the list changes; the minutes are updated in place.
+        var key = string.Join('\n', all.Select(v => v.Limit.Key));
+        if (key != _dailyListed)
+        {
+            _dailyListed = key; _dailyRows.Clear(); _daily.SuspendLayout();
+            foreach (var c in _daily.Controls.Cast<Control>().ToList()) c.Dispose();
+            _daily.Controls.Clear(); _daily.RowStyles.Clear();
+            if (all.Count == 0) _daily.Controls.Add(new Label { Text = T("还没有。它只会更严：原来锁着的时候，照样打不开。"), AutoSize = true, ForeColor = Look.Muted, Margin = new(6, 5, 0, 5) }, 0, 0);
+            for (int i = 0; i < all.Count; i++)
+            {
+                var id = all[i].Limit.Key; _daily.RowStyles.Add(new(SizeType.AutoSize));
+                RoundButton Small(string text, Func<Task> click) { var b = Button(text, click); b.Small = true; b.Margin = new(6, 1, 0, 1); return b; }
+                var used = new Label { AutoSize = true, ForeColor = Look.Muted, Anchor = AnchorStyles.Right, TextAlign = ContentAlignment.MiddleRight, Margin = new(6, 5, 6, 5) };
+                var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new(0), Anchor = AnchorStyles.Right };
+                var flip = all[i].Limit.Kind == LimitKind.Site ? Small(T("开始用"), () => Flip(id)) : null;
+                if (flip is not null) buttons.Controls.Add(flip);
+                buttons.Controls.Add(Small(T("修改"), () => EditLimit(id)));
+                _daily.Controls.Add(new Label { Text = all[i].Limit.Name, AutoSize = false, AutoEllipsis = true, Height = 24, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = new(6, 4, 0, 4) }, 0, i);
+                _daily.Controls.Add(used, 1, i); _daily.Controls.Add(buttons, 2, i); _dailyRows[id] = (used, flip);
+            }
+            _daily.RowCount = all.Count + 1; _daily.RowStyles.Add(new(SizeType.Percent, 100)); _daily.ResumeLayout(); // the empty last row takes the space that is left
+        }
+        foreach (var v in all)
+        {
+            var (used, flip) = _dailyRows[v.Limit.Key];
+            var text = v.LeftSeconds == 0 ? T("今天的 {0} 分钟用完了", v.Limit.Minutes) : T("今天用了 {0} / {1} 分钟", v.UsedSeconds / 60, v.Limit.Minutes);
+            if (v.NewMinutes is { } n) text += "\n" + (n == 0 ? T("{0} 起不限时", Short(v.NewLocal)) : T("{0} 起每天 {1} 分钟", Short(v.NewLocal), n));
+            used.Text = text; used.ForeColor = v.LeftSeconds == 0 ? Look.Red : v.Running ? Look.Green : Look.Muted;
+            if (flip is not null) { flip.Text = v.Running ? T("停") : T("开始用"); }
+        }
+    }
+    static string Short(DateTime? t) => t is { } x ? x.ToString("MM-dd HH:mm") : "";
+
+    /// <summary>Starts or stops the time of a limited website.</summary>
+    async Task Flip(string key)
+    {
+        bool on = _last?.Limits?.FirstOrDefault(v => v.Limit.Key == key)?.Running == true;
+        await Send(new(on ? "closeSite" : "openSite", Key: key), quiet: on);
+    }
+
+    async Task EditLimit(string? key)
+    {
+        if (await Current() is not { } s) return;
+        var now = key is null ? null : s.Limits?.FirstOrDefault(v => v.Limit.Key == key);
+        if (key is not null && now is null) return;
+        using var d = new LimitDialog(now is null ? Detector.SteamGames(SteamLocator.Roots(SteamLocator.InstallPath())) : [], now);
+        if (d.ShowDialog(this) != DialogResult.OK || d.Result is not { } r) return;
+        if (now is null && !Ask(T("{0}：每天最多 {1} 分钟，立即生效。\n用完时会直接关掉，请提前存档。以后想加时间或取消，要等 6 小时。", d.Subject, d.Minutes) + "\n\n" + T("要继续吗？"))) return;
+        await Send(r);
     }
 
     Control UninstallPage()
@@ -235,6 +304,7 @@ sealed class MainForm : Form
             .. limits,
         ];
         if (string.Join('\n', rules) is var key && key != _listed) { _listed = key; Fill(_rules, rules); Fill(_limits, limits); }
+        ShowDaily(s.Limits ?? []);
         Head();
     }
 
@@ -250,9 +320,17 @@ sealed class MainForm : Form
         long newest = s.Blocks.Count > 0 ? s.Blocks[^1].Seq : 0;
         if (_lastBlock is { } last && newest > last)
         {
-            Balloon(T("已关闭 {0}", Names(s.Blocks.Where(b => b.Seq > last).Select(b => b.Program).Distinct())), s.NextChangeLocal is { } n ? T("下次开放：{0}", When(n)) : T("目前没有下次开放时间。"));
+            var fresh = s.Blocks.Where(b => b.Seq > last).ToList();
+            Balloon(T("已关闭 {0}", Names(fresh.Select(b => b.Program).Distinct())), fresh.All(b => b.Daily) ? T("今天的时长已经用完，明天恢复") : s.NextChangeLocal is { } n ? T("下次开放：{0}", When(n)) : T("目前没有下次开放时间。"));
         }
         _lastBlock = newest;
+        foreach (var v in s.Limits ?? [])
+        {
+            // Once at five minutes and once at one minute; more than that means a new day or more time.
+            int stage = v.LeftSeconds > 300 ? 0 : v.LeftSeconds > 60 ? 1 : 2;
+            if (v.Running && v.LeftSeconds > 0 && stage > _dailyWarned.GetValueOrDefault(v.Limit.Key)) Balloon(T("{0}：今天还剩 {1} 分钟", v.Limit.Name, (v.LeftSeconds + 59) / 60), T("请及时存档。"));
+            _dailyWarned[v.Limit.Key] = stage;
+        }
         if (s.Locked || s.NextChangeUtc is not { } close || s.Utc is not { } now) return;
         var left = close - now;
         if (left <= TimeSpan.FromMinutes(1) && _warned1 != close) { _warned1 = _warned10 = close; Balloon(T("1 分钟后锁定"), T("请立刻存档并退出游戏。")); }
@@ -267,10 +345,10 @@ sealed class MainForm : Form
 
     bool Confirm(string what) => MessageBox.Show(this, what + "\n\n" + T("加上之后不能撤销，也不能缩短。\n要继续吗？"), T("请确认"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
-    async Task<bool> Send(Request r)
+    async Task<bool> Send(Request r, bool quiet = false)
     {
         var a = await PipeClient.SendAsync(r);
-        Tell(a?.Text() ?? T("无法连接 Game Lock 服务，请稍后再试。"), a?.Ok != true);
+        if (!quiet || a?.Ok != true) Tell(a?.Text() ?? T("无法连接 Game Lock 服务，请稍后再试。"), a?.Ok != true);
         await RefreshState();
         return a?.Ok == true;
     }
